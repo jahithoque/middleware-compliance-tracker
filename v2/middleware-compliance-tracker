@@ -308,7 +308,7 @@
 
 /* ============================ state ============================ */
 // Bump on every release so a user can tell which copy of the file they have open.
-const BUILD="2026-09-17.12";
+const BUILD="2026-09-17.14";
 const S = {
   state:null, stateHandle:null,
   rows:[], headers:[], mapping:{}, sourceName:"", files:[],
@@ -659,7 +659,19 @@ function validateState(o){
   delete o.slaDays;
   o.trackingStart=o.trackingStart||todayISO();
   if(o.inventory && !o.inventory.hosts) o.inventory=null;
+  if(o.inventory) normalizeInventory(o.inventory);
   return o;
+}
+// Files written before a host could carry several middleware rows stored one attrs object;
+// give every host a rows list, and keep attrs for the single-row reader.
+function normalizeInventory(inv){
+  for(const k in inv.hosts){
+    const rec=inv.hosts[k];
+    if(!rec || typeof rec!=="object"){ delete inv.hosts[k]; continue; }
+    if(!Array.isArray(rec.rows)) rec.rows = rec.attrs ? [{ host:rec.host, attrs:rec.attrs }] : [];
+    if(!rec.attrs) rec.attrs = ((rec.rows[rec.rows.length-1]||{}).attrs) || {};
+  }
+  return inv;
 }
 function logChange(kind, detail, reason, count){
   S.state.changes.push({
@@ -675,12 +687,15 @@ function applyInventory(){
   if(!m.host){ msg("invMsg","Choose the host column before continuing.","err"); return; }
   const { headers, rows } = rowsToObjects(S.invGrid);
   const hosts={};
-  let dupes=0, blank=0;
+  let extra=0, blank=0;
   for(const r of rows){
     const h=String(r[m.host]||"").trim();
     if(!h){ blank++; continue; }
-    if(hosts[lc(h)]) dupes++;
-    hosts[lc(h)] = { host:h, attrs:r };
+    const k=lc(h);
+    const rec=hosts[k]||(hosts[k]={ host:h, attrs:r, rows:[] });
+    if(rec.rows.length) extra++;
+    rec.rows.push({ host:h, attrs:r });
+    rec.attrs=r;                 // legacy single-row view: last row, exactly as before
   }
   S.state.inventory = {
     loadedAt:new Date().toISOString(),
@@ -689,23 +704,68 @@ function applyInventory(){
     fields:{ host:m.host, owner:m.owner||"", app:m.app||"", env:m.env||"", platform:m.platform||"", zone:m.zone||"", mwType:m.mwType||"", status:m.status||"" },
     hosts
   };
-  logChange("inventory-loaded", S.invSource + " — " + Object.keys(hosts).length + " hosts", "", Object.keys(hosts).length);
+  const hostCount=Object.keys(hosts).length;
+  logChange("inventory-loaded", S.invSource + " — " + hostCount + " hosts" + (extra ? " (" + extra + " extra rows kept)" : ""), "", hostCount);
   $("invMapWrap").hidden = true;
   $("st2").className="step done";
   $("secImport").hidden = false;
-  let note = Object.keys(hosts).length + " hosts loaded from " + S.invSource + ".";
-  if(dupes) note += " " + dupes + " duplicate host rows were collapsed, last one wins.";
+  let note = hostCount + " hosts loaded from " + S.invSource + ".";
+  if(extra) note += " " + extra + " extra row(s) for hosts listed more than once were kept and are matched by instance.";
   if(blank) note += " " + blank + " rows had no host name and were skipped.";
   msg("invMsg", note, "good");
   renderAll();
 }
-function invAttr(host, field){
+// A host may run several middleware types, each on its own inventory row. A finding is
+// attributed to a row by matching the export's instance against the row's middleware type,
+// service name or platform. When nothing matches, values every row shares are used and the
+// rest are marked ambiguous rather than guessed.
+// Whole-word tokens of 2+ characters. Equality, or a prefix match where the shorter
+// token is at least 4 characters, so "tomcat-prod-01" matches Tomcat and "MQ-prod"
+// matches MQ, but "postgres" never matches OS and "pay" never matches Payments.
+function invTokens(s){ return lc(s).split(/[^a-z0-9]+/).filter(t=>t.length>=2); }
+function tokenMatch(mwToken, instToken){
+  if(mwToken===instToken) return true;
+  if(mwToken.length>=4 && instToken.indexOf(mwToken)===0) return true;
+  if(instToken.length>=4 && mwToken.indexOf(instToken)===0) return true;
+  return false;
+}
+function matchInvRow(rows, inv, instance){
+  const inst=lc(instance); if(!inst) return null;
+  const cols=[inv.fields.mwType, inv.fields.app, inv.fields.platform].filter(Boolean);
+  if(!cols.length) return null;
+  const val=(r,c)=>lc((r.attrs||{})[c]);
+  // exact: the whole instance equals the row's type, service or platform
+  const exact=rows.filter(r=>cols.some(c=>val(r,c)===inst));
+  if(exact.length===1) return exact[0];
+  if(exact.length>1) return null;
+  // loose: middleware type only, whole words only
+  const mwCol=inv.fields.mwType; if(!mwCol) return null;
+  const instTok=invTokens(instance);
+  if(!instTok.length) return null;
+  const loose=rows.filter(r=>{
+    const mwTok=invTokens((r.attrs||{})[mwCol]);
+    return mwTok.some(m=>instTok.some(t=>tokenMatch(m,t)));
+  });
+  return loose.length===1 ? loose[0] : null;
+}
+function invAttr(host, field, instance, hostLevel){
   const inv = S.state && S.state.inventory;
   if(!inv) return "";
   const rec = inv.hosts[lc(host)];
   if(!rec) return "";
   const col = inv.fields[field];
-  return col ? String(rec.attrs[col]||"").trim() : "";
+  if(!col) return "";
+  const rows = (rec.rows && rec.rows.length) ? rec.rows : [{ attrs:rec.attrs||{} }];
+  const val = r=>String(((r.attrs||{})[col])==null?"":(r.attrs||{})[col]).trim();
+  if(rows.length===1) return val(rows[0]);
+  const m = matchInvRow(rows, inv, instance);
+  if(m) return val(m);
+  const distinct=[...new Set(rows.map(val).filter(Boolean))];
+  if(distinct.length===1) return distinct[0];
+  if(!distinct.length) return "";
+  // A finding cannot be attributed to one row: mark it ambiguous. A host-level listing
+  // has no single value either, so it lists the distinct ones.
+  return hostLevel ? distinct.join(", ") : "(ambiguous)";
 }
 
 /* ============================ merge ============================ */
@@ -859,7 +919,7 @@ function enrich(){
     const f=st.findings[k];
     const endDate = f.state==="open" ? today : (f.remediatedOn||today);
     const age=Math.max(0,daysBetween(f.firstFound,endDate));
-    const zone=invAttr(f.host,"zone");
+    const zone=invAttr(f.host,"zone",f.instance);
     const slaDays=slaFor(f.kind||"Failure", f.severity, zone);
     const over=age-slaDays;
     const dueWindow=Math.max(7,Math.round(slaDays/10));
@@ -870,8 +930,8 @@ function enrich(){
     else slaStatus="In SLA";
     const notScanned = anyRun && f.state==="open" && !seen.has(lc(f.host));
     out.push(Object.assign({ key:k, age, over, slaDays, slaStatus, bucket:bucketOf(age), notScanned,
-      owner:invAttr(f.host,"owner"), app:invAttr(f.host,"app"), env:invAttr(f.host,"env"),
-      platform:invAttr(f.host,"platform"), zone, mwType:invAttr(f.host,"mwType"),
+      owner:invAttr(f.host,"owner",f.instance), app:invAttr(f.host,"app",f.instance), env:invAttr(f.host,"env",f.instance),
+      platform:invAttr(f.host,"platform",f.instance), zone, mwType:invAttr(f.host,"mwType",f.instance),
       inInventory: !!(st.inventory && st.inventory.hosts[lc(f.host)]) }, f, { kind: f.kind||"Failure" }));
   }
   return out;
@@ -1063,7 +1123,7 @@ function renderCoverage(body){
   const dims=tableDims().slice(0,2);
   const list=(title,arr)=> arr.length ?
     '<h3>'+esc(title)+' ('+arr.length+')</h3><div class="scroller" style="max-height:220px"><table><tbody>'+
-    arr.sort().map(h=>'<tr><td>'+esc(h)+'</td>'+dims.map(d=>'<td>'+esc(invAttr(h,d[0]))+'</td>').join("")+'</tr>').join("")+
+    arr.sort().map(h=>'<tr><td>'+esc(h)+'</td>'+dims.map(d=>'<td>'+esc(invAttr(h,d[0],null,true))+'</td>').join("")+'</tr>').join("")+
     '</tbody></table></div>' : "";
   body.innerHTML='<div class="panelbody">'+
     '<table style="max-width:680px"><tbody>'+
@@ -1354,7 +1414,7 @@ function coverageRows(){
   const rows=[...all.entries()].sort((a,b)=>a[0]<b[0]?-1:1).map(([k,h])=>{
     const inInv=!!(inv&&inv.hosts[k]), now=seenNow.has(k), everS=ever.has(k);
     const c = !inInv ? "Not inventoried" : now ? "Scanned" : everS ? "Missing from latest run" : "Never scanned";
-    return [h, invAttr(h,"owner"), invAttr(h,"app"), invAttr(h,"env"), invAttr(h,"platform"), invAttr(h,"zone"), invAttr(h,"mwType"),
+    return [h, invAttr(h,"owner",null,true), invAttr(h,"app",null,true), invAttr(h,"env",null,true), invAttr(h,"platform",null,true), invAttr(h,"zone",null,true), invAttr(h,"mwType",null,true),
       inv?yn(inInv):"", yn(now), yn(everS), { v:c, s: c==="Scanned"?ST.ok : c==="Not inventoried"?ST.due : ST.breach },
       openBy[k]||0, breachBy[k]||0];
   });
@@ -1814,6 +1874,7 @@ function dashboardSheet(){
     "Findings present on the first tracked run are marked baseline and dated from "+st.trackingStart+". Their true age is older than shown.",
     "Hosts absent from an export are not treated as remediated. Their findings remain open and the hosts are reported under coverage.",
     "Each finding is measured against the SLA for its severity and the network zone of its host. A finding is past SLA once its age exceeds that figure, and due soon once it is within a tenth of the figure or seven days, whichever is longer.",
+    "A host may run several middleware types, each on its own inventory row; every row is kept. A finding is attributed to the row whose middleware type, service name or platform matches the scan instance. Where a host has several rows and no instance matches, values the rows share are used and the differing ones are shown as (ambiguous) rather than guessed.",
     "Compliance is reported by check and by host. The check figure is the share of evaluated checks that passed: passed ÷ (passed + warning + failure), counted once per host, instance and rule. The host figure is the share of the hosts reported in this run that are fully compliant; a host is non-compliant if any of its checks did not pass, whether a warning or a failure. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer's direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure.",
     "Runs recorded before the compliance figure existed show a dash rather than a reconstructed value.",
     "Result values: text such as Pass, Failed and Warning is recognised directly; the numeric codes are read as 0 for pass, 1 for warning and 2 for failed.",
@@ -1955,7 +2016,7 @@ function finalReport(){
       ["Scanned but not inventoried",cov.notInventoried.length]
     ])+
     (cov.neverScanned.length?'<h3>Hosts never scanned</h3>'+
-      t(["Host"].concat(dims.map(d=>d[2])),cov.neverScanned.sort().map(h=>[h].concat(dims.map(d=>invAttr(h,d[0]))))):'')+
+      t(["Host"].concat(dims.map(d=>d[2])),cov.neverScanned.sort().map(h=>[h].concat(dims.map(d=>invAttr(h,d[0],null,true))))):'')+
     (cov.notInventoried.length?'<h3>Scanned but not in the inventory</h3>'+
       t(["Host"],cov.notInventoried.sort().map(h=>[h])):'')
   :'')+
@@ -1982,6 +2043,7 @@ function finalReport(){
     ? 'excluded from this run at the preparer\u2019s direction'+(run.warningsIgnored?' ('+run.warningsIgnored+' rows)':'')+(run.warnReason?' \u2014 reason recorded: '+esc(run.warnReason):'')+'. Excluded warnings leave the evaluated count, so they raise the compliance figure above what it would be if warnings counted as not passing.'
     : 'tracked as findings and aged on the same basis as failures, shown separately throughout, and counted as not passing in the compliance figure.')+'</p>'+
   '<p>Findings present on the first tracked run are marked baseline and dated from '+esc(st.trackingStart)+'. Their true age is older than shown. Hosts absent from an export are not treated as remediated; their findings remain open and the hosts are reported under coverage.</p>'+
+  '<p>A host may run several middleware types, each on its own inventory row; every row is kept. A finding is attributed to the row whose middleware type, service name or platform matches the scan instance. Where a host has several rows and no instance matches, values the rows share are used and the differing ones are shown as (ambiguous) rather than guessed.</p>'+
   '<p>Compliance is reported two ways for the run: by check and by host. The check figure is the share of evaluated checks that passed: passed \u00f7 (passed + warning + failure), counted once per host, instance and rule with duplicate rows collapsed to the worst result. The host figure is the share of the hosts the export reported that are fully compliant \u2014 a host is non-compliant if any of its checks did not pass, whether that was a warning or a failure. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer\u2019s direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure. A run recorded before these figures existed shows a dash; no value has been reconstructed.</p>'+
   '<h3>Remediation SLA policy in force, days from first found</h3>'+
   t(["Severity"].concat(st.slaPolicy.zones).concat(["Other zones or not inventoried"]),
