@@ -1,0 +1,2159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Middleware compliance tracker</title>
+<style>
+  :root{
+    --paper:#F1F2EF; --panel:#FFFFFF; --ink:#14181F; --ink-soft:#5B6472;
+    --line:#D8DBD4; --line-strong:#B9BEB4; --accent:#14504F; --accent-soft:#E4EDEB;
+    --breach:#A4262C; --due:#8A5A00; --ok:#14634A; --base:#5B6472;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--paper);color:var(--ink);
+    font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+    font-size:15px;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1220px;margin:0 auto;padding:28px 20px 80px}
+
+  header.top{border-bottom:2px solid var(--ink);padding-bottom:14px;margin-bottom:24px;
+    display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px;justify-content:space-between}
+  header.top h1{font-size:26px;font-weight:650;letter-spacing:-0.02em;margin:0 0 3px}
+  header.top p{margin:0;color:var(--ink-soft);font-size:13.5px;max-width:60ch}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .statechip{font-size:12.5px;padding:5px 11px;border:1px solid var(--line-strong);
+    border-radius:2px;background:var(--panel);white-space:nowrap}
+  .statechip.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+
+  .figures{display:none;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:1px;
+    background:var(--line);border:1px solid var(--line);margin-bottom:24px}
+  .figures.show{display:grid}
+  .fig{background:var(--panel);padding:15px 17px}
+  .fig .n{font-size:32px;font-weight:600;letter-spacing:-0.03em;line-height:1.05}
+  .fig .l{font-size:12.5px;color:var(--ink-soft);margin-top:4px}
+  .fig.breach .n{color:var(--breach)} .fig.due .n{color:var(--due)} .fig.ok .n{color:var(--ok)}
+
+  section{background:var(--panel);border:1px solid var(--line);margin-bottom:16px}
+  .shead{display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid var(--line)}
+  .step{width:23px;height:23px;flex:none;border:1px solid var(--line-strong);border-radius:50%;
+    display:grid;place-items:center;font-size:12.5px;color:var(--ink-soft)}
+  .step.done{background:var(--accent);border-color:var(--accent);color:#fff}
+  .step.skip{background:var(--paper)}
+  .shead h2{font-size:15.5px;font-weight:600;margin:0;letter-spacing:-0.01em}
+  .shead .hint{margin-left:auto;font-size:12.5px;color:var(--ink-soft);text-align:right}
+  .sbody{padding:18px}
+
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+  .row + .row{margin-top:12px}
+
+  button{font:inherit;font-size:14px;padding:8px 15px;border:1px solid var(--ink);
+    background:var(--ink);color:#fff;border-radius:2px;cursor:pointer}
+  button:hover{background:#000}
+  button.ghost{background:var(--panel);color:var(--ink)} button.ghost:hover{background:var(--paper)}
+  button.quiet{background:var(--panel);color:var(--ink-soft);border-color:var(--line-strong)}
+  button.quiet:hover{color:var(--ink);border-color:var(--ink)}
+  button.danger{background:var(--panel);color:var(--breach);border-color:#E3BFC1}
+  button.danger:hover{background:#FBEEEE;border-color:var(--breach)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,.tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  label.fld{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink-soft)}
+  select,input[type=text],input[type=date],input[type=number]{font:inherit;font-size:14px;padding:7px 9px;
+    border:1px solid var(--line-strong);border-radius:2px;background:var(--panel);color:var(--ink);min-width:150px}
+  textarea{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;width:100%;
+    min-height:110px;padding:10px;border:1px solid var(--line-strong);border-radius:2px;background:var(--panel);color:var(--ink);resize:vertical}
+  .drop{border:1.5px dashed var(--line-strong);border-radius:3px;padding:22px;text-align:center;
+    color:var(--ink-soft);font-size:14px;cursor:pointer;background:var(--paper)}
+  .drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .note{font-size:12.5px;color:var(--ink-soft);margin-top:10px;max-width:80ch}
+  .warn{border-left:3px solid var(--due);background:#FDF7EC;padding:10px 13px;font-size:13px;margin-top:12px}
+  .err{border-left:3px solid var(--breach);background:#FBEEEE;padding:10px 13px;font-size:13px;margin-top:12px}
+  .good{border-left:3px solid var(--ok);background:#EDF5F1;padding:10px 13px;font-size:13px;margin-top:12px}
+
+  .maps{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:13px}
+  .mapcard{border:1px solid var(--line);padding:11px 12px}
+  .build{font-size:11.5px;font-weight:400;color:var(--ink-soft);font-family:ui-monospace,Menlo,Consolas,monospace;margin-left:8px;vertical-align:middle}
+  .filelist{margin-top:12px;border:1px solid var(--line);background:var(--panel)}
+  .filelist table{width:100%}
+  .filelist td:first-child{white-space:normal}
+  .filelist button{padding:3px 9px;font-size:12.5px}
+  .slatable{width:auto}
+  .slatable th,.slatable td{white-space:nowrap}
+  .slatable input[type=number]{min-width:0;width:82px;padding:5px 7px;font-size:13px}
+  .slatable td.band{color:var(--ink);font-weight:500}
+  .mapcard .req{font-size:11.5px;color:var(--breach)}
+  .mapcard select{width:100%;min-width:0}
+  .sample{font-size:11.5px;color:var(--ink-soft);margin-top:6px;
+    font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  .tabs{display:flex;border-bottom:1px solid var(--line);overflow-x:auto}
+  .tab{font:inherit;font-size:13.5px;padding:10px 15px;border:0;background:none;color:var(--ink-soft);
+    cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+  .tab.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+  .scroller{overflow:auto;max-height:520px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{text-align:left;padding:7px 11px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{position:sticky;top:0;background:var(--paper);font-weight:600;font-size:12px;color:var(--ink-soft);
+    border-bottom:1px solid var(--line-strong);cursor:pointer;z-index:1}
+  th:hover{color:var(--ink)} th.nosort{cursor:default}
+  tbody tr:hover{background:var(--paper)}
+  tbody tr.sel{background:var(--accent-soft)}
+  td.name{white-space:normal;min-width:240px;max-width:430px}
+  td.chk,th.chk{width:34px;padding-right:0}
+  .pill{font-size:11.5px;padding:2px 7px;border-radius:2px;border:1px solid}
+  .p-breach{color:var(--breach);border-color:#E3BFC1;background:#FBEEEE}
+  .p-due{color:var(--due);border-color:#E7D5AE;background:#FDF7EC}
+  .p-ok{color:var(--ok);border-color:#BEDACD;background:#EDF5F1}
+  .p-base{color:var(--base);border-color:var(--line-strong);background:var(--paper)}
+  .filters{display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line);align-items:center}
+  .filters input[type=text]{min-width:200px}
+  .count{font-size:12.5px;color:var(--ink-soft);margin-left:auto}
+  .empty{padding:34px;text-align:center;color:var(--ink-soft);font-size:14px}
+  .bar{display:flex;flex-wrap:wrap;gap:9px;align-items:center;padding:11px 14px;background:var(--paper);border-bottom:1px solid var(--line)}
+  .panelbody{padding:18px}
+  .panelbody h3{font-size:14px;margin:0 0 6px}
+  .panelbody h3 + p{margin-top:0}
+  .panelbody p{color:var(--ink-soft);font-size:13px;max-width:80ch;margin:0 0 10px}
+  .divider{border-top:1px solid var(--line);margin:18px 0}
+
+  details.method{border:1px solid var(--line);background:var(--panel);margin-bottom:16px}
+  details.method summary{padding:13px 18px;cursor:pointer;font-weight:600;font-size:14.5px}
+  details.method .mbody{padding:0 18px 18px;font-size:13.5px;color:var(--ink-soft);max-width:80ch}
+  details.method .mbody h3{font-size:13.5px;color:var(--ink);margin:16px 0 5px}
+  details.method .mbody p{margin:0 0 8px}
+  details.method .mbody ul{margin:0 0 8px;padding-left:20px}
+
+  @media print{
+    body{background:#fff}
+    .wrap{max-width:none;padding:0}
+    button,.drop,.filters,.tabs,.bar,details.method summary{display:none}
+    section,.figures{break-inside:avoid}
+    .scroller{max-height:none;overflow:visible}
+  }
+  @media (max-width:640px){
+    .wrap{padding:18px 13px 60px}
+    .fig .n{font-size:26px}
+    th,td{padding:6px 8px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div>
+    <h1>Middleware compliance tracker <span class="build" id="build"></span></h1>
+    <p>Joins the compliance export to the device inventory, keeps first-found dates and SLA ageing in a file you control, and produces the report for each run.</p>
+  </div>
+  <div class="chips">
+    <div class="statechip" id="stateChip">No tracking file</div>
+    <div class="statechip" id="invChip">No inventory</div>
+  </div>
+</header>
+
+<div class="figures" id="figures"></div>
+
+<details class="method">
+  <summary>How findings are dated, aged and scoped</summary>
+  <div class="mbody">
+    <p>The compliance export carries only the latest scan result, so ageing cannot be derived from it. This tool keeps its own record, keyed on host and rule, and updates that record each time an export is loaded.</p>
+    <h3>Dating rules</h3>
+    <ul>
+      <li>A failure seen for the first time is recorded with the run's scan date as its first-found date.</li>
+      <li>A failure already on record keeps its original first-found date, however many times it reappears.</li>
+      <li>A rule that moves from fail to pass is closed and stamped with the run date.</li>
+      <li>A closed finding that fails again opens a new cycle with a new first-found date. The earlier cycle is kept in the history.</li>
+      <li>A host absent from an export is not treated as remediated. Its findings stay open and the host is reported as not scanned.</li>
+    </ul>
+    <h3>Warnings</h3>
+    <p>Where the export reports results numerically, 0 is read as pass, 1 as warning and 2 as failed. Warnings are treated as open findings by default and aged the same way as failures, since a check that did not pass is not evidence of compliance. They are labelled separately everywhere so they can be reported apart from outright failures, and they can be excluded from a run instead — that choice is recorded in the run log and stated in the report.</p>
+    <h3>Remediation SLA</h3>
+    <p>The SLA for a finding depends on its severity and on the network zone of its host, taken from the inventory. The figures are held as a policy table in the tracking file, shown under the tracking file section, and recorded against every run. A finding is past SLA once its age exceeds its figure; it is due soon once it is within a tenth of its SLA, or seven days, whichever is longer. Changing the policy needs a reason and is written to the change log.</p>
+    <h3>Baseline findings</h3>
+    <p>Failures present on the very first run have no observable start date. They are marked as baseline and dated from the day tracking began. Their true age is older than shown, and they are labelled as such wherever they appear.</p>
+    <h3>Scope and coverage</h3>
+    <p>The inventory defines the population. Inventory hosts that never appear in an export are reported as never scanned; hosts in an export that are absent from the inventory are reported as not inventoried. Neither is silently dropped.</p>
+    <h3>Corrections</h3>
+    <p>A run loaded in error can be reverted, which restores every finding to its state before that run. Findings can also be removed individually or by host. Every correction is written to the change log with its date, operator and stated reason.</p>
+  </div>
+</details>
+
+<section>
+  <div class="shead"><span class="step" id="st1">1</span><h2>Tracking file</h2>
+    <span class="hint" id="h1">Holds every finding, its dates, and the change log</span></div>
+  <div class="sbody">
+    <div class="row">
+      <button class="ghost" id="btnOpenState">Open tracking file</button>
+      <button class="quiet" id="btnNewState">Start a new one</button>
+      <input type="file" id="stateInput" accept=".json,application/json" hidden>
+    </div>
+    <div class="note">Keep this file on a shared drive so everyone works from the same history. It is plain JSON and nothing leaves this machine.</div>
+    <div id="stateMsg"></div>
+    <div id="slaWrap" hidden>
+      <div class="divider"></div>
+      <h3 style="font-size:14px;margin:0 0 8px">Remediation SLA policy, days from first found</h3>
+      <div class="scroller"><table class="slatable" id="slaTable"></table></div>
+      <div class="row" style="margin-top:12px">
+        <label class="fld">Named network zones, comma separated<input type="text" id="slaZones" placeholder="DMZ, DRN"></label>
+        <button class="ghost" id="btnSlaApply">Apply policy</button>
+        <button class="quiet" id="btnSlaReset">Reset to standard policy</button>
+      </div>
+      <div class="note">Each finding takes the figure for its severity and the network zone of its host from the inventory. Hosts in any other zone, or not in the inventory, use the last column. Failures with no recognised severity use the row marked other. Warnings use one row whatever their severity. The policy is stored in the tracking file, recorded against every run, and any change is written to the change log with a reason.</div>
+      <div id="slaMsg"></div>
+    </div>
+  </div>
+</section>
+
+<section id="secInv" hidden>
+  <div class="shead"><span class="step" id="st2">2</span><h2>Device inventory</h2>
+    <span class="hint" id="h2">Defines the population and carries owner and application detail</span></div>
+  <div class="sbody">
+    <div class="drop" id="invDrop">Drop the inventory report here, or click to choose a file</div>
+    <input type="file" id="invInput" accept=".csv,.tsv,.txt,.xlsx,.xlsm" hidden>
+    <div id="invMapWrap" hidden style="margin-top:16px">
+      <div class="maps" id="invMaps"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="ghost" id="btnInvApply">Use this inventory</button>
+        <button class="quiet" id="btnInvCancel">Cancel</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="quiet" id="btnInvSkip">Continue without inventory</button>
+      <button class="danger" id="btnInvClear" hidden>Remove stored inventory</button>
+    </div>
+    <div class="note">The inventory is stored in the tracking file, so it only needs reloading when it changes. Every column is kept and carried into the report.</div>
+    <div id="invMsg"></div>
+  </div>
+</section>
+
+<section id="secImport" hidden>
+  <div class="shead"><span class="step" id="st3">3</span><h2>Raw compliance export</h2>
+    <span class="hint">CSV, Excel, or text pasted from the screen</span></div>
+  <div class="sbody">
+    <div class="drop" id="drop">Drop the raw export files here, or click to choose them. Where the export came out in batches, load every batch for the same scan; they are combined into one run.</div>
+    <input type="file" id="fileInput" accept=".csv,.tsv,.txt,.xlsx,.xlsm" multiple hidden>
+    <div id="fileList" hidden></div>
+    <div class="row" style="margin-top:12px">
+      <button class="quiet" id="btnPasteToggle">Paste instead</button>
+      <button class="quiet" id="btnFilesClear" hidden>Clear all files</button>
+    </div>
+    <div id="pasteBox" hidden style="margin-top:10px">
+      <textarea id="pasteArea" placeholder="Paste the rows here, including the header line."></textarea>
+      <div class="row" style="margin-top:8px"><button class="ghost" id="btnPasteLoad">Read pasted rows</button></div>
+    </div>
+    <div id="importMsg"></div>
+  </div>
+</section>
+
+<section id="secMap" hidden>
+  <div class="shead"><span class="step" id="st4">4</span><h2>Columns</h2>
+    <span class="hint" id="h4">Matched automatically — change anything that looks wrong</span></div>
+  <div class="sbody">
+    <div class="maps" id="maps"></div>
+    <div id="mapMsg"></div>
+  </div>
+</section>
+
+<section id="secRun" hidden>
+  <div class="shead"><span class="step" id="st5">5</span><h2>Run details</h2>
+    <span class="hint">Written to the run log against this load</span></div>
+  <div class="sbody">
+    <div class="row">
+      <label class="fld">Scan date<input type="date" id="runDate"></label>
+      <label class="fld">Run by<input type="text" id="operator" placeholder="Your name"></label>
+      <label class="fld" id="warnWrap" hidden>Warnings<select id="warnMode">
+        <option value="finding">Track as findings</option>
+        <option value="ignore">Ignore</option></select></label>
+    </div>
+    <div class="row">
+      <button id="btnMerge">Load this run</button>
+      <span class="note" style="margin:0" id="mergePreview"></span>
+    </div>
+    <div id="runMsg"></div>
+  </div>
+</section>
+
+<section id="secResults" hidden>
+  <div class="tabs" id="tabs">
+    <button class="tab on" data-tab="findings">Findings</button>
+    <button class="tab" data-tab="coverage">Coverage</button>
+    <button class="tab" data-tab="groups">By owner</button>
+    <button class="tab" data-tab="hosts">Hosts</button>
+    <button class="tab" data-tab="rules">Rules</button>
+    <button class="tab" data-tab="runs">Run log</button>
+    <button class="tab" data-tab="manage">Corrections</button>
+  </div>
+  <div id="tabbody"></div>
+</section>
+
+<section id="secExport" hidden>
+  <div class="shead"><span class="step done">✓</span><h2>Save and export</h2></div>
+  <div class="sbody">
+    <div class="row">
+      <button id="btnSaveState">Save tracking file</button>
+      <button class="ghost" id="btnXlsx">Excel workbook</button>
+      <button class="ghost" id="btnReport">Build final report</button>
+      <button class="quiet" id="btnCsvFindings">Findings, CSV</button>
+    </div>
+    <div class="note">Save the tracking file every time, or this run's dates are lost. The Excel workbook has a dashboard with charts, the full findings sheet carrying every mapped export and inventory field, scan coverage, the run log and the change log. The findings sheet keeps a fixed column order, so it can still be pasted into an existing pivot workbook. The final report is a standalone HTML file covering the run just loaded.</div>
+    <div id="exportMsg"></div>
+  </div>
+</section>
+
+</div>
+
+<script>
+"use strict";
+
+/* ============================ state ============================ */
+// Bump on every release so a user can tell which copy of the file they have open.
+const BUILD="2026-09-17.9";
+const S = {
+  state:null, stateHandle:null,
+  rows:[], headers:[], mapping:{}, sourceName:"", files:[],
+  invGrid:null, invHeaders:[], invMapping:{}, invSource:"",
+  lastMerge:null, tab:"findings", statusCodes:false, warnMode:"finding",
+  sort:{ key:"age", dir:-1 },
+  filter:{ text:"", status:"open", sla:"all", run:"all" },
+  selected:new Set()
+};
+
+const FIELDS = [
+  { key:"host", label:"Host", required:true,
+    hints:["host","hostname","computer","computername","device","machine","asset","endpoint","fqdn","server","system name","node"] },
+  { key:"instance", label:"Instance", required:false,
+    hints:["instance","instance name","instancename","mw instance","middleware instance","profile","cell","domain","listener","service instance"] },
+  { key:"ruleId", label:"Rule ID", required:true,
+    hints:["rule id","ruleid","rule_id","check id","checkid","control id","ccdid","id","standard id","benchmark id"] },
+  { key:"ruleName", label:"Rule name", required:false,
+    hints:["rule name","rulename","rule","description","check name","name","title","control"] },
+  { key:"status", label:"Result", required:true,
+    hints:["final result","finalresult","result","status","state","compliance","compliant","pass/fail","passfail","outcome","finding"] },
+  { key:"severity", label:"Severity", required:false,
+    hints:["severity","risk level","risklv","risk lv","risk","criticality","priority","impact","level"] },
+  { key:"lastScan", label:"Last scan date", required:false,
+    hints:["last check date","lastcheckdate","last scan","lastscan","scan date","scandate","check date","last seen","lastseen","timestamp","date","checked","evaluated"] },
+  { key:"scope", label:"Test scope", required:false,
+    hints:["test scope","testscope","scope","applies to","target"] },
+  { key:"aux", label:"Additional data", required:false,
+    hints:["aux data","auxdata","aux","additional data","evidence","actual value","actual","expected","detail","details","output","remark","remarks","comment","comments"] }
+];
+
+const INV_FIELDS = [
+  { key:"host", label:"Host", required:true,
+    hints:["hostname","host","host name","computer","computername","device","machine","asset","server","fqdn","node","system name"] },
+  { key:"owner", label:"Owner or support group", required:false,
+    hints:["owner","support group","assignment group","custodian","team","responsible","managed by","contact"] },
+  { key:"app", label:"Application or service", required:false,
+    hints:["production service name","service name","application","app","service","business service","production","system"] },
+  { key:"env", label:"Environment", required:false,
+    hints:["environment","env","usage","tier","stage","classification"] },
+  { key:"platform", label:"Platform", required:false,
+    hints:["platform","operating system","os","os name"] },
+  { key:"zone", label:"Network zone", required:false,
+    hints:["network zone","networkzone","zone","network","segment","vlan"] },
+  { key:"mwType", label:"Middleware type", required:false,
+    hints:["mw type","mwtype","middleware type","middleware","mw","product","technology","component"] },
+  { key:"status", label:"Lifecycle status", required:false,
+    hints:["status","state","lifecycle","operational status","install status","active"] }
+];
+
+// Inventory attributes that findings can be grouped and reported by.
+// [key, label for headings, short column label]. Only mapped ones are shown.
+const GROUP_DIMS = [
+  ["owner","Owner or support group","Owner"],
+  ["app","Application or service","Application"],
+  ["env","Environment","Environment"],
+  ["mwType","Middleware type","Middleware type"],
+  ["zone","Network zone","Network zone"],
+  ["platform","Platform","Platform"]
+];
+function mappedDims(){ const inv=S.state&&S.state.inventory; return inv ? GROUP_DIMS.filter(d=>inv.fields[d[0]]) : []; }
+function tableDims(){ return mappedDims().filter(d=>d[0]==="owner"||d[0]==="app"||d[0]==="env"); }
+function anyInstance(){ return !!S.state && Object.values(S.state.findings).some(f=>f.instance); }
+
+const $ = id => document.getElementById(id);
+const todayISO = () => new Date().toISOString().slice(0,10);
+const esc = s => String(s==null?"":s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const lc = s => String(s==null?"":s).trim().toLowerCase();
+function msg(el,text,kind){ const b=$(el); b.innerHTML = text ? '<div class="'+(kind||"warn")+'">'+esc(text)+'</div>' : ""; }
+// One-decimal compliance percentage, or an em dash for runs recorded before the metric existed.
+// The workbook formats the same value with "0.0%", so the two never disagree on rounding.
+function pctText(p){ return p==null ? "—" : Number(p).toFixed(1)+"%"; }
+function complianceClass(p){ return p==null ? "" : p<80 ? "breach" : p<95 ? "due" : "ok"; }
+// Compliance is only ever measured over the checks the export actually contained, so the
+// figure is meaningless without its scope. This travels with it everywhere it is shown.
+function complianceScope(run){
+  const cov=coverage(), seen=(run&&run.hosts)||0;
+  return cov.inventoryCount ? seen+" of "+cov.inventoryCount+" inventory hosts scanned" : seen+" hosts scanned";
+}
+function daysBetween(a,b){ return Math.round((new Date(b+"T00:00:00Z")-new Date(a+"T00:00:00Z"))/86400000); }
+
+/* ============================ parsing ============================ */
+function sniffDelimiter(text){
+  const line = text.split(/\r?\n/).find(l=>l.trim().length) || "";
+  let best=",", n=-1;
+  for(const c of ["\t",",",";","|"]){ const k=line.split(c).length; if(k>n){n=k;best=c;} }
+  return best;
+}
+function parseDelimited(text,delim){
+  const d = delim || sniffDelimiter(text);
+  const rows=[]; let row=[], field="", q=false, i=0;
+  while(i<text.length){
+    const ch=text[i];
+    if(q){
+      if(ch==='"'){ if(text[i+1]==='"'){ field+='"'; i+=2; continue; } q=false; i++; continue; }
+      field+=ch; i++; continue;
+    }
+    if(ch==='"'){ q=true; i++; continue; }
+    if(ch===d){ row.push(field); field=""; i++; continue; }
+    if(ch==="\n"){ row.push(field); rows.push(row); row=[]; field=""; i++; continue; }
+    if(ch==="\r"){ i++; continue; }
+    field+=ch; i++;
+  }
+  if(field.length||row.length){ row.push(field); rows.push(row); }
+  return rows.filter(r=>r.some(c=>String(c).trim().length));
+}
+function rowsToObjects(grid){
+  if(!grid.length) return { headers:[], rows:[] };
+  let hIdx=0;
+  for(let i=0;i<Math.min(grid.length,12);i++){
+    const filled = grid[i].filter(c=>String(c).trim().length).length;
+    if(filled >= Math.max(2, Math.floor(grid[i].length*0.6))){ hIdx=i; break; }
+  }
+  const raw = grid[hIdx].map((h,i)=> String(h).trim() || ("Column "+(i+1)));
+  const seen={}; const headers = raw.map(h=>{ if(seen[h]==null){seen[h]=1;return h;} seen[h]++; return h+" ("+seen[h]+")"; });
+  const rows=[];
+  for(let i=hIdx+1;i<grid.length;i++){
+    const o={}; headers.forEach((h,j)=> o[h] = String(grid[i][j]==null?"":grid[i][j]).trim());
+    if(Object.values(o).some(v=>v.length)) rows.push(o);
+  }
+  return { headers, rows };
+}
+
+/* ============================ xlsx ============================ */
+async function inflateRaw(bytes){
+  if(typeof DecompressionStream === "undefined") throw new Error("nodecomp");
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function unzip(buf){
+  const dv=new DataView(buf), u8=new Uint8Array(buf);
+  let eocd=-1;
+  for(let i=u8.length-22;i>=Math.max(0,u8.length-66000);i--){ if(dv.getUint32(i,true)===0x06054b50){ eocd=i; break; } }
+  if(eocd<0) throw new Error("Not a valid Excel file.");
+  const count=dv.getUint16(eocd+10,true); let off=dv.getUint32(eocd+16,true);
+  const entries={}, dec=new TextDecoder();
+  for(let n=0;n<count;n++){
+    if(dv.getUint32(off,true)!==0x02014b50) break;
+    const method=dv.getUint16(off+10,true), csize=dv.getUint32(off+20,true);
+    const nameLen=dv.getUint16(off+28,true), extraLen=dv.getUint16(off+30,true), cmtLen=dv.getUint16(off+32,true);
+    const lho=dv.getUint32(off+42,true);
+    entries[dec.decode(u8.subarray(off+46,off+46+nameLen))]={method,csize,lho};
+    off += 46+nameLen+extraLen+cmtLen;
+  }
+  return {
+    names:Object.keys(entries),
+    async read(name){
+      const e=entries[name]; if(!e) return null;
+      const ln=dv.getUint16(e.lho+26,true), le=dv.getUint16(e.lho+28,true);
+      const start=e.lho+30+ln+le, data=u8.subarray(start,start+e.csize);
+      return new TextDecoder().decode(e.method===0 ? data : await inflateRaw(data));
+    }
+  };
+}
+function colToIndex(ref){
+  const m=/^([A-Z]+)/.exec(ref||""); if(!m) return 0;
+  let n=0; for(const ch of m[1]) n=n*26+(ch.charCodeAt(0)-64); return n-1;
+}
+function excelSerialToISO(n){
+  const d=new Date(Math.round((n-25569)*86400000));
+  return isNaN(d) ? "" : d.toISOString().slice(0,10);
+}
+async function readXlsx(buf){
+  const zip=await unzip(buf); const shared=[];
+  const ssXml=await zip.read("xl/sharedStrings.xml");
+  if(ssXml){
+    const doc=new DOMParser().parseFromString(ssXml,"application/xml");
+    for(const si of doc.getElementsByTagName("si")){
+      let t=""; for(const node of si.getElementsByTagName("t")) t+=node.textContent;
+      shared.push(t);
+    }
+  }
+  const sheetPath = zip.names.find(n=>/^xl\/worksheets\/sheet1\.xml$/.test(n))
+                 || zip.names.find(n=>/^xl\/worksheets\/.*\.xml$/.test(n));
+  if(!sheetPath) throw new Error("No worksheet found in the file.");
+  const doc=new DOMParser().parseFromString(await zip.read(sheetPath),"application/xml");
+  const grid=[];
+  for(const r of doc.getElementsByTagName("row")){
+    const arr=[];
+    for(const c of r.getElementsByTagName("c")){
+      const idx=colToIndex(c.getAttribute("r")), t=c.getAttribute("t");
+      let v="";
+      if(t==="inlineStr"){ for(const node of c.getElementsByTagName("t")) v+=node.textContent; }
+      else{
+        const vEl=c.getElementsByTagName("v")[0], raw=vEl?vEl.textContent:"";
+        if(t==="s") v=shared[parseInt(raw,10)]||"";
+        else if(t==="b") v = raw==="1"?"TRUE":"FALSE";
+        else v=raw;
+      }
+      arr[idx]=v;
+    }
+    for(let i=0;i<arr.length;i++) if(arr[i]==null) arr[i]="";
+    grid.push(arr);
+  }
+  return grid;
+}
+async function readAnyFile(file){
+  if(/\.xlsx?$|\.xlsm$/i.test(file.name)) return await readXlsx(await file.arrayBuffer());
+  return parseDelimited(await file.text());
+}
+
+/* ============================ normalisation ============================ */
+const PASS=/^(pass|passed|compliant|success|succeeded|ok|true|yes|satisfied)$/i;
+const FAIL=/^(fail|failed|failure|non[- _]?compliant|noncompliant|false|no|violation|not compliant)$/i;
+const WARN=/^(warn|warning|warned|partial|partially compliant)$/i;
+// Results that are neither compliance evidence nor a parse failure: the check was not
+// evaluated. They are kept out of the compliance denominator and reported separately,
+// never lumped in with rows the parser could not read.
+const NA=/^(n\/?a|na|not ?applicable\.?|not evaluated|not reviewed|not checked|not tested|not in scope|out of scope|no data|unavailable|unsupported|not supported|unknown|skipped|none|blank)$/i;
+// The check did not produce a compliance verdict: it errored, or it was flagged for a
+// person to review. Neither is a pass or a failure, so these are held out of the
+// compliance denominator and reported as their own class rather than as failures.
+const REVIEW=/^(error|errored|failed to run|did not run|manual|manual review|manual check|review|review required|needs review|indeterminate|inconclusive|not determined|not assessed)$/i;
+const CODES={ "0":"pass", "1":"warn", "2":"fail" };
+function normStatus(v){
+  let s=String(v||"").trim(); if(!s) return "other";
+  if(NA.test(s)) return "na";
+  if(REVIEW.test(s)) return "review";
+  if(S.statusCodes){ return CODES[s.replace(/\.0+$/,"")] || "other"; }
+  if(PASS.test(s)) return "pass";
+  if(FAIL.test(s)) return "fail";
+  if(WARN.test(s)) return "warn";
+  if(/warn|partial/i.test(s)) return "warn";
+  if(/fail|non[- ]?compl|not compl/i.test(s)) return "fail";
+  if(/pass|compl/i.test(s)) return "pass";
+  return "other";
+}
+function detectCodes(rows,col){
+  let n=0, hits=0;
+  for(const r of rows.slice(0,800)){
+    const s=String(r[col]||"").trim().replace(/\.0+$/,"");
+    if(!s) continue;
+    n++; if(s==="0"||s==="1"||s==="2") hits++;
+  }
+  return n>0 && hits/n>=0.9;
+}
+function normDate(v){
+  const s=String(v||"").trim(); if(!s) return "";
+  if(/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0,10);
+  if(/^\d{5}(\.\d+)?$/.test(s)) return excelSerialToISO(parseFloat(s));
+  const m=/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/.exec(s);
+  if(m) return m[3]+"-"+String(m[2]).padStart(2,"0")+"-"+String(m[1]).padStart(2,"0");
+  const d=new Date(s); return isNaN(d)?"":d.toISOString().slice(0,10);
+}
+function normSeverity(v){
+  const s=lc(v); if(!s) return "";
+  if(/crit/.test(s)||s==="4") return "Critical";
+  if(/high/.test(s)||s==="3") return "High";
+  if(/med|mod/.test(s)||s==="2") return "Medium";
+  if(/low/.test(s)||s==="1") return "Low";
+  if(/info/.test(s)||s==="0") return "Info";
+  return String(v).trim();
+}
+const keyOf=(h,r,i)=> lc(h)+"\u0000"+lc(r)+(i?"\u0000"+lc(i):"");
+
+function autoMap(headers, fields){
+  const map={}, used=new Set();
+  const norm=h=>h.toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+  for(const f of fields){
+    let best=null,bestScore=0;
+    for(const h of headers){
+      if(used.has(h)) continue;
+      const n=norm(h);
+      for(const hint of f.hints){
+        let score=0;
+        if(n===hint) score=100;
+        else if(n.replace(/ /g,"")===hint.replace(/ /g,"")) score=95;
+        else if(n.startsWith(hint)||n.endsWith(hint)) score=70;
+        else if(n.includes(hint)) score=55;
+        if(hint.length<=3 && n!==hint) score=Math.min(score,30);
+        if(hint==="id" && n!=="id") score=Math.min(score,20);
+        if(hint==="name" && n!=="name") score=Math.min(score,25);
+        if(hint==="date" && n!=="date") score=Math.min(score,30);
+        if(hint==="status" && f.key!=="status") score=Math.min(score,40);
+        if(score>bestScore){ bestScore=score; best=h; }
+      }
+    }
+    if(best && bestScore>=50){ map[f.key]=best; used.add(best); } else map[f.key]="";
+  }
+  return map;
+}
+
+/* ============================ tracking file ============================ */
+// Remediation SLA policy: days from first found, by severity band and network zone.
+// Warnings use one band regardless of severity. Zones not named, and hosts not in the
+// inventory, use "default". Severities not listed use "Other".
+const SLA_BANDS=[["Critical","Critical"],["High","High"],["Medium","Medium"],["Low","Low"],
+  ["Other","Other or not stated"],["Warning","Warning, any severity"]];
+function standardSlaPolicy(){
+  return { zones:["DMZ","DRN"], rows:{
+    Critical:{ DMZ:60,  DRN:110, default:60 },
+    High:    { DMZ:60,  DRN:110, default:60 },
+    Medium:  { DMZ:120, DRN:180, default:120 },
+    Low:     { DMZ:320, DRN:365, default:320 },
+    Other:   { DMZ:120, DRN:180, default:120 },
+    Warning: { DMZ:730, DRN:730, default:730 } } };
+}
+function uniformSlaPolicy(days){
+  const rows={}; SLA_BANDS.forEach(b=>{ rows[b[0]]={ DMZ:days, DRN:days, default:days }; });
+  return { zones:["DMZ","DRN"], rows };
+}
+function cleanSlaPolicy(p){
+  const std=standardSlaPolicy(), out={ zones:[], rows:{} };
+  const zones=Array.isArray(p&&p.zones)?p.zones:std.zones;
+  zones.forEach(z=>{ z=String(z||"").trim(); if(z && z.toLowerCase()!=="default" && !out.zones.some(x=>lc(x)===lc(z))) out.zones.push(z); });
+  const n=v=>{ v=Math.round(Number(v)); return v>0 ? v : null; };
+  for(const [band] of SLA_BANDS){
+    const src=(p&&p.rows&&Object.prototype.hasOwnProperty.call(p.rows,band))?p.rows[band]:{};
+    const row={ default: n(src.default) || std.rows[band].default };
+    out.zones.forEach(z=>{ row[z]= n(src[z]) || row.default; });
+    out.rows[band]=row;
+  }
+  return out;
+}
+function slaFor(kind,severity,zone){
+  const p=S.state.slaPolicy;
+  const band = kind==="Warning" ? "Warning"
+    : Object.prototype.hasOwnProperty.call(p.rows,severity||"") && severity!=="Other" && severity!=="Warning" ? severity : "Other";
+  const row=p.rows[band], z=p.zones.find(x=>lc(x)===lc(zone));
+  return z!==undefined ? row[z] : row.default;
+}
+function slaSummary(p){
+  return SLA_BANDS.map(([band,label])=>label+": "+p.zones.map(z=>z+" "+p.rows[band][z]).concat(["other "+p.rows[band].default]).join(", ")).join("; ");
+}
+function samePolicy(a,b){ return JSON.stringify(cleanSlaPolicy(a))===JSON.stringify(cleanSlaPolicy(b)); }
+
+function newState(){
+  return {
+    schema:"middleware-compliance-tracker/2",
+    createdAt:new Date().toISOString(),
+    trackingStart:todayISO(),
+    slaPolicy:standardSlaPolicy(),
+    inventory:null,
+    runs:[],
+    findings:{},
+    changes:[]
+  };
+}
+function validateState(o){
+  if(!o||typeof o!=="object") throw new Error("That file is not a tracking file.");
+  if(!/^middleware-compliance-tracker\/[12]$/.test(o.schema||"")) throw new Error("Unrecognised tracking file format.");
+  o.schema="middleware-compliance-tracker/2";
+  o.runs=Array.isArray(o.runs)?o.runs:[];
+  o.findings=(o.findings&&typeof o.findings==="object")?o.findings:{};
+  o.changes=Array.isArray(o.changes)?o.changes:[];
+  // files written before the policy existed carried one global figure; keep that
+  // behaviour on load rather than silently re-scoring their findings
+  if(o.slaPolicy) o.slaPolicy=cleanSlaPolicy(o.slaPolicy);
+  else o.slaPolicy=uniformSlaPolicy(Number(o.slaDays)||30);
+  delete o.slaDays;
+  o.trackingStart=o.trackingStart||todayISO();
+  if(o.inventory && !o.inventory.hosts) o.inventory=null;
+  return o;
+}
+function logChange(kind, detail, reason, count){
+  S.state.changes.push({
+    at:new Date().toISOString(),
+    operator:($("operator").value||"").trim()||"unnamed",
+    kind, detail:detail||"", reason:reason||"", count:count||0
+  });
+}
+
+/* ============================ inventory ============================ */
+function applyInventory(){
+  const m=S.invMapping;
+  if(!m.host){ msg("invMsg","Choose the host column before continuing.","err"); return; }
+  const { headers, rows } = rowsToObjects(S.invGrid);
+  const hosts={};
+  let dupes=0, blank=0;
+  for(const r of rows){
+    const h=String(r[m.host]||"").trim();
+    if(!h){ blank++; continue; }
+    if(hosts[lc(h)]) dupes++;
+    hosts[lc(h)] = { host:h, attrs:r };
+  }
+  S.state.inventory = {
+    loadedAt:new Date().toISOString(),
+    source:S.invSource,
+    columns:headers,
+    fields:{ host:m.host, owner:m.owner||"", app:m.app||"", env:m.env||"", platform:m.platform||"", zone:m.zone||"", mwType:m.mwType||"", status:m.status||"" },
+    hosts
+  };
+  logChange("inventory-loaded", S.invSource + " — " + Object.keys(hosts).length + " hosts", "", Object.keys(hosts).length);
+  $("invMapWrap").hidden = true;
+  $("st2").className="step done";
+  $("secImport").hidden = false;
+  let note = Object.keys(hosts).length + " hosts loaded from " + S.invSource + ".";
+  if(dupes) note += " " + dupes + " duplicate host rows were collapsed, last one wins.";
+  if(blank) note += " " + blank + " rows had no host name and were skipped.";
+  msg("invMsg", note, "good");
+  renderAll();
+}
+function invAttr(host, field){
+  const inv = S.state && S.state.inventory;
+  if(!inv) return "";
+  const rec = inv.hosts[lc(host)];
+  if(!rec) return "";
+  const col = inv.fields[field];
+  return col ? String(rec.attrs[col]||"").trim() : "";
+}
+
+/* ============================ merge ============================ */
+function merge(warnReason){
+  const st=S.state;
+  const runDate=$("runDate").value||todayISO();
+  const operator=$("operator").value.trim()||"unnamed";
+  warnReason=String(warnReason||"").trim();
+
+  const isFirstRun = st.runs.length===0;
+  const m=S.mapping;
+  const seenHosts=new Set();
+  const journal=[], touched=new Set();
+  const mark=k=>{ if(touched.has(k)) return; touched.add(k);
+    journal.push({ k, before: st.findings[k] ? JSON.parse(JSON.stringify(st.findings[k])) : null }); };
+
+  const warnMode=($("warnMode").value)||"finding";
+  S.warnMode=warnMode;
+  let nNew=0,nClosed=0,nReopened=0,nStill=0,nOther=0,nSkipped=0,nWarn=0,nWarnIgnored=0,nDup=0,nPass=0,nFail=0,nNA=0,nReview=0;
+
+  // One row per host, instance and rule. The same check can appear in more than one
+  // batch of an export; the worst result wins, since a check that failed anywhere failed.
+  const rank={ fail:3, warn:2, pass:1 };
+  const best=new Map();
+  for(const r of S.rows){
+    const host=String(r[m.host]||"").trim();
+    const ruleId=String(r[m.ruleId]||"").trim();
+    const instance=m.instance?String(r[m.instance]||"").trim():"";
+    if(!host||!ruleId){ nSkipped++; continue; }
+    const status=normStatus(r[m.status]);
+    if(status==="na"){ nNA++; continue; }
+    if(status==="review"){ nReview++; continue; }
+    if(status==="other"){ nOther++; continue; }
+    const k=keyOf(host,ruleId,instance), prev=best.get(k);
+    if(prev){ nDup++; if(rank[status]<=rank[prev.status]) continue; }
+    best.set(k,{ r, host, ruleId, instance, status });
+  }
+
+  for(const { r, host, ruleId, instance, status } of best.values()){
+    // Compliance is measured over the deduplicated checks the tracker can classify:
+    // pass, warning and failure. Warnings excluded from this run are not evaluated.
+    if(status==="pass") nPass++;
+    else if(status==="fail") nFail++;
+    if(status==="warn"){
+      if(warnMode==="ignore"){ nWarnIgnored++; seenHosts.add(lc(host)); continue; }
+      nWarn++;
+    }
+    seenHosts.add(lc(host));
+    const k=keyOf(host,ruleId,instance);
+    const ruleName=m.ruleName?String(r[m.ruleName]||"").trim():"";
+    const severity=m.severity?normSeverity(r[m.severity]):"";
+    const lastScan=(m.lastScan?normDate(r[m.lastScan]):"")||runDate;
+    const scope=m.scope?String(r[m.scope]||"").trim():"";
+    const aux=m.aux?String(r[m.aux]||"").trim():"";
+
+    let f=st.findings[k];
+    if(!f){
+      if(status==="pass") continue;
+      mark(k);
+      st.findings[k]={ host,instance,ruleId,ruleName,severity,scope,aux,
+        kind: status==="warn" ? "Warning" : "Failure", state:"open",
+        firstFound: isFirstRun ? st.trackingStart : runDate,
+        baseline: isFirstRun, lastSeenFail:runDate, lastScan,
+        occurrences:1, remediatedOn:null, history:[], openedInRun: st.runs.length+1 };
+      nNew++; continue;
+    }
+    mark(k);
+    if(ruleName) f.ruleName=ruleName;
+    if(severity) f.severity=severity;
+    if(scope) f.scope=scope;
+    if(aux) f.aux=aux;          // latest scan output, not the first
+    f.lastScan=lastScan;
+    if(status!=="pass"){
+      f.kind = status==="warn" ? "Warning" : "Failure";
+      if(f.state==="open"){ f.lastSeenFail=runDate; f.occurrences=(f.occurrences||1)+1; nStill++; }
+      else{
+        f.history=f.history||[];
+        f.history.push({ firstFound:f.firstFound, closedOn:f.remediatedOn, baseline:!!f.baseline, occurrences:f.occurrences||1 });
+        f.state="open"; f.firstFound=runDate; f.baseline=false; f.lastSeenFail=runDate;
+        f.remediatedOn=null; f.occurrences=1; f.openedInRun=st.runs.length+1;
+        nReopened++;
+      }
+    }else if(f.state==="open"){
+      f.state="remediated"; f.remediatedOn=runDate; nClosed++;
+    }
+  }
+
+  const hostList=[...seenHosts];
+  const evaluated = nPass + nWarn + nFail;   // excluded warnings are not evaluated
+  const compliancePct = evaluated ? Math.round(nPass/evaluated*1000)/10 : null;
+  const run={ id:st.runs.length+1, ranAt:new Date().toISOString(), scanDate:runDate, operator,
+    source:S.sourceName||"pasted rows", rows:S.rows.length, hosts:hostList.length, hostList,
+    sourceFiles:S.files.map(f=>({ name:f.name, rows:f.rows.length })),
+    newFindings:nNew, stillFailing:nStill, remediated:nClosed, reopened:nReopened,
+    unreadable:nSkipped, duplicateRows:nDup, warnings:nWarn, warningsIgnored:nWarnIgnored, warnMode, warnReason,
+    notApplicable:nNA, reviewRequired:nReview, unclassified:nOther,
+    passed:nPass, failed:nFail, evaluated, compliancePct,
+    codedResults:!!S.statusCodes, slaPolicy:JSON.parse(JSON.stringify(st.slaPolicy)), undo:journal,
+    inventorySource: st.inventory ? st.inventory.source : null };
+  st.runs.push(run);
+  // keep the last 10 undo journals only
+  st.runs.slice(0,-10).forEach(r=>{ if(r.undo) delete r.undo; });
+
+  const cov=coverage();
+  S.lastMerge={ nNew,nClosed,nReopened,nStill,nOther,nSkipped,nWarn,nWarnIgnored,nDup,files:S.files.length,
+    hosts:hostList.length,isFirstRun,
+    nPass,nFail,evaluated,compliancePct,nNA,nReview,
+    notScanned:cov.notScannedNow.length, notInventoried:cov.notInventoried.length };
+  return S.lastMerge;
+}
+
+function revertLastRun(reason){
+  const st=S.state, run=st.runs[st.runs.length-1];
+  if(!run) return false;
+  if(!run.undo){ return false; }
+  for(let i=run.undo.length-1;i>=0;i--){
+    const e=run.undo[i];
+    if(e.before===null) delete st.findings[e.k];
+    else st.findings[e.k]=e.before;
+  }
+  st.runs.pop();
+  logChange("run-reverted","Run "+run.id+" of "+run.scanDate+", source "+run.source, reason, run.rows);
+  S.lastMerge=null;
+  return true;
+}
+
+/* ============================ derived ============================ */
+function lastRunHosts(){
+  const r = S.state.runs[S.state.runs.length-1];
+  return new Set((r && r.hostList) ? r.hostList : []);
+}
+function enrich(){
+  const st=S.state, today=todayISO(), seen=lastRunHosts();
+  const anyRun = st.runs.length>0;
+  const out=[];
+  for(const k in st.findings){
+    const f=st.findings[k];
+    const endDate = f.state==="open" ? today : (f.remediatedOn||today);
+    const age=Math.max(0,daysBetween(f.firstFound,endDate));
+    const zone=invAttr(f.host,"zone");
+    const slaDays=slaFor(f.kind||"Failure", f.severity, zone);
+    const over=age-slaDays;
+    const dueWindow=Math.max(7,Math.round(slaDays/10));
+    let slaStatus;
+    if(f.state!=="open") slaStatus = over>0 ? "Closed late" : "Closed in SLA";
+    else if(over>0) slaStatus="Breached";
+    else if(-over<=dueWindow) slaStatus="Due soon";
+    else slaStatus="In SLA";
+    const notScanned = anyRun && f.state==="open" && !seen.has(lc(f.host));
+    out.push(Object.assign({ key:k, age, over, slaDays, slaStatus, bucket:bucketOf(age), notScanned,
+      owner:invAttr(f.host,"owner"), app:invAttr(f.host,"app"), env:invAttr(f.host,"env"),
+      platform:invAttr(f.host,"platform"), zone, mwType:invAttr(f.host,"mwType"),
+      inInventory: !!(st.inventory && st.inventory.hosts[lc(f.host)]) }, f, { kind: f.kind||"Failure" }));
+  }
+  return out;
+}
+function bucketOf(a){ return a<=7?"0–7":a<=30?"8–30":a<=60?"31–60":a<=90?"61–90":"90+"; }
+
+function coverage(){
+  const st=S.state, inv=st.inventory;
+  const seenNow=lastRunHosts();
+  const everSeen=new Set();
+  st.runs.forEach(r=>(r.hostList||[]).forEach(h=>everSeen.add(h)));
+  const invHosts = inv ? Object.values(inv.hosts).map(r=>r.host) : [];
+  const notScannedNow = invHosts.filter(h=>!seenNow.has(lc(h)));
+  const neverScanned  = invHosts.filter(h=>!everSeen.has(lc(h)));
+  const notInventoried = inv ? [...seenNow].filter(h=>!inv.hosts[h]) : [];
+  return {
+    inventoryCount: invHosts.length,
+    scannedNow: seenNow.size,
+    notScannedNow, neverScanned, notInventoried,
+    pct: invHosts.length ? Math.round(seenNow.size / invHosts.length * 100) : null
+  };
+}
+
+/* ============================ render ============================ */
+function renderChips(){
+  const c=$("stateChip");
+  if(!S.state){ c.className="statechip"; c.textContent="No tracking file"; }
+  else{
+    c.className="statechip on";
+    const n=Object.keys(S.state.findings).length;
+    c.textContent=S.state.runs.length+" run"+(S.state.runs.length===1?"":"s")+" · "+n+" finding"+(n===1?"":"s");
+  }
+  const i=$("invChip");
+  if(S.state && S.state.inventory){
+    i.className="statechip on";
+    i.textContent=Object.keys(S.state.inventory.hosts).length+" hosts in inventory";
+    $("btnInvClear").hidden=false;
+  }else{ i.className="statechip"; i.textContent="No inventory"; $("btnInvClear").hidden=true; }
+}
+function renderFigures(){
+  if(!S.state||!S.state.runs.length){ $("figures").className="figures"; return; }
+  const all=enrich(), open=all.filter(f=>f.state==="open");
+  const cov=coverage();
+  const run=S.state.runs[S.state.runs.length-1];
+  const figs=[
+    { n:pctText(run.compliancePct), l:"Compliance, latest run · "+complianceScope(run), cls:complianceClass(run.compliancePct) },
+    { n: run.evaluated==null ? "—" : run.passed, l:"Checks passed", cls:"" },
+    { n: run.evaluated==null ? "—" : run.evaluated, l:"Checks evaluated", cls:"" },
+    { n:open.filter(f=>f.slaStatus==="Breached").length, l:"Past SLA", cls:"breach" },
+    { n:open.filter(f=>f.slaStatus==="Due soon").length, l:"Due soon", cls:"due" },
+    { n:open.length, l:"Open findings", cls:"" },
+    { n:open.length?Math.round(open.reduce((s,f)=>s+f.age,0)/open.length):0, l:"Mean age, days", cls:"" },
+    { n:all.filter(f=>f.state!=="open").length, l:"Remediated", cls:"ok" },
+    { n:open.filter(f=>f.baseline).length, l:"Baseline dated", cls:"" }
+  ];
+  if(cov.pct!==null) figs.push({ n:cov.pct+"%", l:"Inventory scanned", cls: cov.pct<95?"due":"ok" });
+  $("figures").className="figures show";
+  $("figures").innerHTML=figs.map(f=>'<div class="fig '+f.cls+'"><div class="n">'+esc(f.n)+'</div><div class="l">'+esc(f.l)+'</div></div>').join("");
+}
+function pill(s){
+  const cls = (s==="Breached"||s==="Closed late") ? "p-breach" : s==="Due soon" ? "p-due" : "p-ok";
+  return '<span class="pill '+cls+'">'+esc(s)+'</span>';
+}
+function sortRows(rows){
+  const { key,dir }=S.sort;
+  return rows.sort((a,b)=>{
+    let x=a[key], y=b[key];
+    if(typeof x==="string") x=x.toLowerCase();
+    if(typeof y==="string") y=y.toLowerCase();
+    if(x==null)x=""; if(y==null)y="";
+    return x<y?-dir:x>y?dir:0;
+  });
+}
+function renderTab(){
+  const b=$("tabbody");
+  ({ findings:renderFindings, coverage:renderCoverage, groups:renderGroups,
+     hosts:renderHosts, rules:renderRules, runs:renderRuns, manage:renderManage })[S.tab](b);
+}
+
+function filteredFindings(){
+  let rows=enrich(); const ft=S.filter;
+  if(ft.status==="open") rows=rows.filter(f=>f.state==="open");
+  if(ft.status==="closed") rows=rows.filter(f=>f.state!=="open");
+  if(ft.sla==="breach") rows=rows.filter(f=>f.slaStatus==="Breached");
+  if(ft.sla==="due") rows=rows.filter(f=>f.slaStatus==="Due soon");
+  if(ft.sla==="baseline") rows=rows.filter(f=>f.baseline);
+  if(ft.sla==="stale") rows=rows.filter(f=>f.notScanned);
+  if(ft.sla==="noinv") rows=rows.filter(f=>!f.inInventory);
+  if(ft.sla==="warnonly") rows=rows.filter(f=>f.kind==="Warning");
+  if(ft.sla==="failonly") rows=rows.filter(f=>f.kind==="Failure");
+  if(ft.run!=="all") rows=rows.filter(f=>String(f.openedInRun)===ft.run);
+  if(ft.text){
+    const q=ft.text.toLowerCase();
+    rows=rows.filter(f=>[f.host,f.instance,f.ruleId,f.ruleName,f.owner,f.app,f.env,f.mwType,f.zone,f.platform]
+      .map(v=>v||"").join(" ").toLowerCase().includes(q));
+  }
+  return sortRows(rows);
+}
+
+function renderFindings(body){
+  const rows=filteredFindings(), ft=S.filter, hasInv=!!(S.state.inventory);
+  const dims=tableDims(), hasInst=anyInstance();
+  const cols=[["host","Host"]].concat(hasInst?[["instance","Instance"]]:[])
+    .concat([["ruleId","Rule ID"],["ruleName","Rule name"],["kind","Result"],["severity","Severity"]])
+    .concat(dims.map(d=>[d[0],d[2]]))
+    .concat([["firstFound","First found"],["age","Age"],["slaStatus","SLA"],
+             ["lastSeenFail","Last failing"],["occurrences","Seen"],["remediatedOn","Closed"]]);
+  const runOpts='<option value="all">Any run</option>'+S.state.runs.map(r=>'<option value="'+r.id+'">Opened in run '+r.id+' · '+esc(r.scanDate)+'</option>').join("");
+  body.innerHTML=
+    '<div class="filters">'+
+      '<input type="text" id="fText" placeholder="Filter host, rule, owner or application" value="'+esc(ft.text)+'">'+
+      '<select id="fStatus"><option value="open">Open</option><option value="closed">Remediated</option><option value="all">All</option></select>'+
+      '<select id="fSla"><option value="all">Any SLA state</option><option value="breach">Past SLA</option><option value="due">Due soon</option><option value="baseline">Baseline dated</option><option value="stale">Host not scanned</option><option value="noinv">Not in inventory</option><option value="failonly">Failures only</option><option value="warnonly">Warnings only</option></select>'+
+      '<select id="fRun">'+runOpts+'</select>'+
+      '<span class="count">'+rows.length+' shown</span>'+
+    '</div>'+
+    '<div class="bar">'+
+      '<button class="quiet" id="selAll">Select all shown</button>'+
+      '<button class="quiet" id="selNone">Clear selection</button>'+
+      '<button class="danger" id="delSel" '+(S.selected.size?"":"disabled")+'>Remove selected ('+S.selected.size+')</button>'+
+      '<span class="note" style="margin:0">Removals are permanent and are written to the change log.</span>'+
+    '</div>'+
+    (rows.length ?
+      '<div class="scroller"><table><thead><tr><th class="chk nosort"></th>'+
+      cols.map(c=>'<th data-k="'+c[0]+'">'+esc(c[1])+'</th>').join("")+
+      '</tr></thead><tbody>'+
+      rows.map(f=>'<tr class="'+(S.selected.has(f.key)?"sel":"")+'">'+
+        '<td class="chk"><input type="checkbox" data-k="'+esc(f.key)+'"'+(S.selected.has(f.key)?" checked":"")+'></td>'+
+        '<td>'+esc(f.host)+(f.notScanned?' <span class="pill p-due">not scanned</span>':'')+
+          (hasInv&&!f.inInventory?' <span class="pill p-breach">not inventoried</span>':'')+'</td>'+
+        (hasInst?'<td>'+esc(f.instance||"")+'</td>':'')+
+        '<td>'+esc(f.ruleId)+'</td>'+
+        '<td class="name">'+esc(f.ruleName||"")+'</td>'+
+        '<td>'+(f.kind==="Warning"?'<span class="pill p-due">Warning</span>':'<span class="pill p-breach">Failure</span>')+'</td>'+
+        '<td>'+esc(f.severity||"")+'</td>'+
+        dims.map(d=>'<td>'+esc(f[d[0]]||"")+'</td>').join("")+
+        '<td>'+esc(f.firstFound)+(f.baseline?' <span class="pill p-base">baseline</span>':'')+'</td>'+
+        '<td>'+f.age+'</td><td>'+pill(f.slaStatus)+'</td>'+
+        '<td>'+esc(f.lastSeenFail||"")+'</td><td>'+(f.occurrences||1)+'</td><td>'+esc(f.remediatedOn||"")+'</td>'+
+        '</tr>').join("")+
+      '</tbody></table></div>'
+      : '<div class="empty">Nothing matches these filters.</div>');
+
+  $("fStatus").value=ft.status; $("fSla").value=ft.sla; $("fRun").value=ft.run;
+  $("fText").oninput=e=>{ ft.text=e.target.value; const p=e.target.selectionStart; renderTab();
+    const n=$("fText"); n.focus(); n.setSelectionRange(p,p); };
+  $("fStatus").onchange=e=>{ ft.status=e.target.value; renderTab(); };
+  $("fSla").onchange=e=>{ ft.sla=e.target.value; renderTab(); };
+  $("fRun").onchange=e=>{ ft.run=e.target.value; renderTab(); };
+  body.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{
+    const k=th.dataset.k; S.sort={ key:k, dir:S.sort.key===k?-S.sort.dir:-1 }; renderTab();
+  });
+  body.querySelectorAll('input[type=checkbox][data-k]').forEach(cb=>cb.onchange=e=>{
+    const k=e.target.dataset.k;
+    if(e.target.checked) S.selected.add(k); else S.selected.delete(k);
+    renderTab();
+  });
+  $("selAll").onclick=()=>{ rows.forEach(f=>S.selected.add(f.key)); renderTab(); };
+  $("selNone").onclick=()=>{ S.selected.clear(); renderTab(); };
+  $("delSel").onclick=()=>removeSelected();
+}
+
+function removeSelected(){
+  const n=S.selected.size; if(!n) return;
+  const reason=prompt("Removing "+n+" finding(s). This cannot be undone.\n\nWhy are they being removed? (recorded in the change log)");
+  if(reason===null) return;
+  if(!reason.trim()){ alert("A reason is required."); return; }
+  const sample=[...S.selected].slice(0,5).map(k=>{ const f=S.state.findings[k]; return f?f.host+" / "+f.ruleId:k; });
+  S.selected.forEach(k=>delete S.state.findings[k]);
+  logChange("findings-removed", sample.join("; ")+(n>5?" and "+(n-5)+" more":""), reason.trim(), n);
+  S.selected.clear();
+  renderAll();
+}
+
+function renderCoverage(body){
+  const cov=coverage();
+  if(!S.state.inventory){
+    body.innerHTML='<div class="empty">Load a device inventory to see scan coverage.</div>'; return;
+  }
+  const rows=[
+    ["Hosts in inventory", cov.inventoryCount, ""],
+    ["Scanned in the latest run", cov.scannedNow, cov.pct+"% of inventory"],
+    ["In inventory, missing from the latest run", cov.notScannedNow.length, cov.notScannedNow.length?"open findings on these hosts stay open":""],
+    ["In inventory, never scanned in any run", cov.neverScanned.length, cov.neverScanned.length?"no compliance evidence exists for these":""],
+    ["Scanned but not in the inventory", cov.notInventoried.length, cov.notInventoried.length?"unrecorded assets":""]
+  ];
+  const dims=tableDims().slice(0,2);
+  const list=(title,arr)=> arr.length ?
+    '<h3>'+esc(title)+' ('+arr.length+')</h3><div class="scroller" style="max-height:220px"><table><tbody>'+
+    arr.sort().map(h=>'<tr><td>'+esc(h)+'</td>'+dims.map(d=>'<td>'+esc(invAttr(h,d[0]))+'</td>').join("")+'</tr>').join("")+
+    '</tbody></table></div>' : "";
+  body.innerHTML='<div class="panelbody">'+
+    '<table style="max-width:680px"><tbody>'+
+      rows.map(r=>'<tr><td>'+esc(r[0])+'</td><td style="font-weight:600">'+r[1]+'</td><td style="color:var(--ink-soft)">'+esc(r[2])+'</td></tr>').join("")+
+    '</tbody></table>'+
+    '<div class="divider"></div>'+
+    list("Never scanned", cov.neverScanned)+
+    list("Missing from the latest run", cov.notScannedNow.filter(h=>cov.neverScanned.indexOf(h)<0))+
+    list("Scanned but not inventoried", cov.notInventoried)+
+    '</div>';
+}
+
+function renderGroups(body){
+  if(!S.state.inventory){ body.innerHTML='<div class="empty">Load a device inventory to group findings by owner or application.</div>'; return; }
+  const open=enrich().filter(f=>f.state==="open");
+  const build=(field,label)=>{
+    const by={};
+    for(const f of open){
+      const g=f[field]||"(not recorded)";
+      const o=by[g]||(by[g]={ g, open:0, breach:0, hosts:new Set(), oldest:0 });
+      o.open++; if(f.slaStatus==="Breached") o.breach++;
+      o.hosts.add(f.host); o.oldest=Math.max(o.oldest,f.age);
+    }
+    const rows=Object.values(by).sort((a,b)=>b.breach-a.breach||b.open-a.open);
+    if(!rows.length) return "";
+    return '<h3>'+esc(label)+'</h3><div class="scroller" style="max-height:300px"><table><thead><tr><th class="nosort">'+esc(label)+
+      '</th><th class="nosort">Hosts</th><th class="nosort">Open</th><th class="nosort">Past SLA</th><th class="nosort">Oldest, days</th></tr></thead><tbody>'+
+      rows.map(r=>'<tr><td>'+esc(r.g)+'</td><td>'+r.hosts.size+'</td><td>'+r.open+'</td><td>'+
+        (r.breach?'<span class="pill p-breach">'+r.breach+'</span>':'0')+'</td><td>'+r.oldest+'</td></tr>').join("")+
+      '</tbody></table></div>';
+  };
+  const html=mappedDims().map(d=>build(d[0],d[1])).join("");
+  body.innerHTML='<div class="panelbody">'+(html||'<p>The inventory has no owner, application, environment, middleware type, zone or platform column mapped.</p>')+'</div>';
+}
+
+function renderHosts(body){
+  const open=enrich().filter(f=>f.state==="open"), by={};
+  for(const f of open){
+    const h=by[f.host]||(by[f.host]={ host:f.host, owner:f.owner, app:f.app, env:f.env, open:0, breach:0, oldest:0,
+      notScanned:f.notScanned, inInventory:f.inInventory });
+    h.open++; if(f.slaStatus==="Breached") h.breach++;
+    h.oldest=Math.max(h.oldest,f.age);
+  }
+  const rows=Object.values(by).sort((a,b)=>b.breach-a.breach||b.open-a.open);
+  const hasInv=!!S.state.inventory, dims=tableDims().slice(0,2);
+  body.innerHTML = rows.length ?
+    '<div class="bar"><span class="note" style="margin:0">Use Remove all findings for a host when a device has been decommissioned or loaded in error.</span></div>'+
+    '<div class="scroller"><table><thead><tr><th class="nosort">Host</th>'+
+    dims.map(d=>'<th class="nosort">'+esc(d[2])+'</th>').join("")+
+    '<th class="nosort">Open</th><th class="nosort">Past SLA</th><th class="nosort">Oldest, days</th><th class="nosort">Scanned</th><th class="nosort"></th></tr></thead><tbody>'+
+    rows.map(h=>'<tr><td>'+esc(h.host)+(hasInv&&!h.inInventory?' <span class="pill p-breach">not inventoried</span>':'')+'</td>'+
+      dims.map(d=>'<td>'+esc(h[d[0]]||"")+'</td>').join("")+
+      '<td>'+h.open+'</td><td>'+(h.breach?'<span class="pill p-breach">'+h.breach+'</span>':'0')+'</td>'+
+      '<td>'+h.oldest+'</td><td>'+(h.notScanned?'<span class="pill p-due">no</span>':'yes')+'</td>'+
+      '<td><button class="danger" data-host="'+esc(h.host)+'" style="padding:3px 9px;font-size:12.5px">Remove</button></td></tr>').join("")+
+    '</tbody></table></div>' : '<div class="empty">No open findings.</div>';
+  body.querySelectorAll("button[data-host]").forEach(b=>b.onclick=()=>removeHost(b.dataset.host));
+}
+
+function removeHost(host){
+  const keys=Object.keys(S.state.findings).filter(k=>lc(S.state.findings[k].host)===lc(host));
+  const reason=prompt("Removing all "+keys.length+" finding(s) for "+host+". This cannot be undone.\n\nWhy? (recorded in the change log)");
+  if(reason===null) return;
+  if(!reason.trim()){ alert("A reason is required."); return; }
+  keys.forEach(k=>delete S.state.findings[k]);
+  logChange("host-removed", host, reason.trim(), keys.length);
+  renderAll();
+}
+
+function renderRules(body){
+  const open=enrich().filter(f=>f.state==="open"), by={};
+  for(const f of open){
+    const r=by[f.ruleId]||(by[f.ruleId]={ ruleId:f.ruleId, ruleName:f.ruleName, severity:f.severity, hosts:0, breach:0, oldest:0 });
+    r.hosts++; if(f.slaStatus==="Breached") r.breach++;
+    r.oldest=Math.max(r.oldest,f.age);
+    if(!r.ruleName&&f.ruleName) r.ruleName=f.ruleName;
+  }
+  const rows=Object.values(by).sort((a,b)=>b.hosts-a.hosts);
+  body.innerHTML = rows.length ?
+    '<div class="scroller"><table><thead><tr><th class="nosort">Rule ID</th><th class="nosort">Rule name</th><th class="nosort">Severity</th><th class="nosort">Hosts failing</th><th class="nosort">Past SLA</th><th class="nosort">Oldest, days</th></tr></thead><tbody>'+
+    rows.map(r=>'<tr><td>'+esc(r.ruleId)+'</td><td class="name">'+esc(r.ruleName||"")+'</td><td>'+esc(r.severity||"")+
+      '</td><td>'+r.hosts+'</td><td>'+(r.breach?'<span class="pill p-breach">'+r.breach+'</span>':'0')+'</td><td>'+r.oldest+'</td></tr>').join("")+
+    '</tbody></table></div>' : '<div class="empty">No open findings.</div>';
+}
+
+function renderRuns(body){
+  const rows=[...S.state.runs].reverse();
+  body.innerHTML = rows.length ?
+    '<div class="scroller"><table><thead><tr><th class="nosort">Run</th><th class="nosort">Scan date</th><th class="nosort">Run by</th><th class="nosort">Source file</th><th class="nosort">Inventory</th><th class="nosort">Hosts</th><th class="nosort">Rows</th><th class="nosort">Evaluated</th><th class="nosort">Passed</th><th class="nosort">Compliance</th><th class="nosort">New</th><th class="nosort">Remediated</th><th class="nosort">Reopened</th><th class="nosort">Excluded rows</th></tr></thead><tbody>'+
+    rows.map(r=>'<tr><td>'+r.id+'</td><td>'+esc(r.scanDate)+'</td><td>'+esc(r.operator)+'</td><td class="name">'+esc(r.source)+
+      '</td><td class="name">'+esc(r.inventorySource||"none")+'</td><td>'+r.hosts+'</td><td>'+r.rows+
+      '</td><td>'+(r.evaluated==null?"—":r.evaluated)+'</td><td>'+(r.passed==null?"—":r.passed)+'</td><td>'+esc(pctText(r.compliancePct))+'</td><td>'+r.newFindings+
+      '</td><td>'+r.remediated+'</td><td>'+r.reopened+'</td><td>'+((r.notApplicable||0)+(r.reviewRequired||0)+(r.unclassified||0)+(r.unreadable||0))+'</td></tr>').join("")+
+    '</tbody></table></div>' : '<div class="empty">No runs recorded yet.</div>';
+}
+
+function renderManage(body){
+  const last=S.state.runs[S.state.runs.length-1];
+  const canRevert = last && last.undo;
+  const changes=[...S.state.changes].reverse();
+  body.innerHTML='<div class="panelbody">'+
+    '<h3>Undo a load</h3>'+
+    '<p>Reverting restores every finding to exactly the state it was in before that run, including first-found dates and closures. Runs must be reverted newest first, and only the last ten loads keep enough history to be reverted.</p>'+
+    (last ?
+      '<div class="row"><button class="danger" id="btnRevert" '+(canRevert?"":"disabled")+'>Revert run '+last.id+' — '+esc(last.scanDate)+', '+esc(last.source)+'</button></div>'+
+      (canRevert?"":'<div class="warn">This run is too old to revert. Its undo history has been dropped to keep the tracking file small.</div>')
+      : '<p>No runs to revert.</p>')+
+    '<div class="divider"></div>'+
+    '<h3>Remove findings</h3>'+
+    '<p>Select rows on the findings tab, or remove every finding for one host on the hosts tab. Removal is permanent — revert the whole run instead if an entire load was wrong.</p>'+
+    '<div class="divider"></div>'+
+    '<h3>Change log</h3>'+
+    (changes.length ?
+      '<div class="scroller" style="max-height:300px"><table><thead><tr><th class="nosort">When</th><th class="nosort">By</th><th class="nosort">Action</th><th class="nosort">Detail</th><th class="nosort">Count</th><th class="nosort">Reason</th></tr></thead><tbody>'+
+      changes.map(c=>'<tr><td>'+esc(c.at.slice(0,16).replace("T"," "))+'</td><td>'+esc(c.operator)+'</td><td>'+esc(c.kind)+
+        '</td><td class="name">'+esc(c.detail)+'</td><td>'+c.count+'</td><td class="name">'+esc(c.reason)+'</td></tr>').join("")+
+      '</tbody></table></div>'
+      : '<p>No corrections recorded.</p>')+
+    '</div>';
+  if(last && canRevert) $("btnRevert").onclick=()=>{
+    const reason=prompt("Reverting run "+last.id+" ("+last.scanDate+", "+last.source+").\n\nWhy? (recorded in the change log)");
+    if(reason===null) return;
+    if(!reason.trim()){ alert("A reason is required."); return; }
+    if(revertLastRun(reason.trim())){
+      msg("runMsg","Run reverted. Save the tracking file to keep this correction.","warn");
+      renderAll();
+    }
+  };
+}
+
+function renderSla(policy){
+  const st=S.state; $("slaWrap").hidden=!st; if(!st) return;
+  const p=policy||st.slaPolicy;
+  $("slaZones").value=p.zones.join(", ");
+  $("slaTable").innerHTML='<thead><tr><th class="nosort">Severity</th>'+
+    p.zones.map(z=>'<th class="nosort">'+esc(z)+'</th>').join("")+'<th class="nosort">Other zones or not inventoried</th></tr></thead><tbody>'+
+    SLA_BANDS.map(([band,label])=>'<tr><td class="band">'+esc(label)+'</td>'+
+      p.zones.concat(["default"]).map(z=>'<td><input type="number" min="1" max="3650" data-band="'+esc(band)+'" data-zone="'+esc(z)+'" value="'+p.rows[band][z]+'"></td>').join("")+'</tr>').join("")+
+    '</tbody>';
+}
+function readSlaTable(){
+  const zones=$("slaZones").value.split(",").map(z=>z.trim()).filter(Boolean);
+  const cur=S.state.slaPolicy, rows={};
+  $("slaTable").querySelectorAll("input[data-band]").forEach(i=>{
+    const r=rows[i.dataset.band]||(rows[i.dataset.band]={}); r[i.dataset.zone]=Number(i.value);
+  });
+  // a zone added by name starts from the current default column
+  for(const b in rows) zones.forEach(z=>{ if(rows[b][z]==null) rows[b][z]=(cur.rows[b]&&cur.rows[b][z])||rows[b].default; });
+  return cleanSlaPolicy({ zones, rows });
+}
+function applySlaPolicy(next,detail){
+  const st=S.state;
+  if(samePolicy(next,st.slaPolicy)){ msg("slaMsg","Policy unchanged.","warn"); renderSla(); return; }
+  let reason="";
+  if(st.runs.length){
+    reason=prompt("Changing the SLA policy re-scores every open finding.\n\nWhy? (recorded in the change log)");
+    if(reason===null){ renderSla(); return; }
+    if(!reason.trim()){ alert("A reason is required."); return; }
+  }
+  st.slaPolicy=next;
+  logChange("sla-policy-changed",(detail||"")+slaSummary(next),reason.trim(),0);
+  msg("slaMsg","Policy applied. Save the tracking file to keep it.","good");
+  renderAll();
+}
+function renderAll(){
+  renderChips(); renderFigures(); renderSla();
+  const has=S.state&&S.state.runs.length;
+  $("secResults").hidden=!has;
+  $("secExport").hidden=!S.state;
+  if(has) renderTab();
+}
+
+/* ============================ mapping UI ============================ */
+function renderMaps(){
+  $("maps").innerHTML=FIELDS.map(f=>{
+    const sel=S.mapping[f.key]||"";
+    const sample=sel?(S.rows.slice(0,4).map(r=>r[sel]).filter(Boolean)[0]||""):"";
+    return '<div class="mapcard"><label class="fld">'+esc(f.label)+(f.required?' <span class="req">required</span>':' (optional)')+
+      '<select data-f="'+f.key+'"><option value="">— not present —</option>'+
+      S.headers.map(h=>'<option value="'+esc(h)+'"'+(h===sel?' selected':'')+'>'+esc(h)+'</option>').join("")+
+      '</select></label>'+(sample?'<div class="sample">e.g. '+esc(String(sample).slice(0,46))+'</div>':'')+'</div>';
+  }).join("");
+  $("maps").querySelectorAll("select").forEach(s=>s.onchange=e=>{
+    S.mapping[e.target.dataset.f]=e.target.value; renderMaps(); checkMapping();
+  });
+  checkMapping();
+}
+function renderInvMaps(){
+  const { rows }=rowsToObjects(S.invGrid);
+  $("invMaps").innerHTML=INV_FIELDS.map(f=>{
+    const sel=S.invMapping[f.key]||"";
+    const sample=sel?(rows.slice(0,4).map(r=>r[sel]).filter(Boolean)[0]||""):"";
+    return '<div class="mapcard"><label class="fld">'+esc(f.label)+(f.required?' <span class="req">required</span>':' (optional)')+
+      '<select data-f="'+f.key+'"><option value="">— not present —</option>'+
+      S.invHeaders.map(h=>'<option value="'+esc(h)+'"'+(h===sel?' selected':'')+'>'+esc(h)+'</option>').join("")+
+      '</select></label>'+(sample?'<div class="sample">e.g. '+esc(String(sample).slice(0,46))+'</div>':'')+'</div>';
+  }).join("");
+  $("invMaps").querySelectorAll("select").forEach(s=>s.onchange=e=>{ S.invMapping[e.target.dataset.f]=e.target.value; renderInvMaps(); });
+}
+function checkMapping(){
+  const missing=FIELDS.filter(f=>f.required&&!S.mapping[f.key]).map(f=>f.label);
+  if(missing.length){
+    msg("mapMsg","Choose a column for: "+missing.join(", ")+".","err");
+    $("secRun").hidden=true; $("st4").className="step"; return false;
+  }
+  const m=S.mapping;
+  S.statusCodes=detectCodes(S.rows,m.status);
+  const counts={ pass:0, fail:0, warn:0, other:0, na:0, review:0 };
+  for(const r of S.rows) counts[normStatus(r[m.status])]++;
+  if(counts.pass+counts.fail+counts.warn===0){
+    msg("mapMsg","No values in the result column look like a result. Pick a different column.","err");
+    $("secRun").hidden=true; $("st4").className="step"; return false;
+  }
+  $("warnWrap").hidden = counts.warn===0;
+  let note="";
+  if(S.statusCodes) note="Numeric results detected — 0 read as pass, 1 as warning, 2 as failed. ";
+  if(counts.warn) note+=counts.warn+" warnings in this export; choose below whether they are tracked. ";
+  if(counts.na) note+=counts.na+" marked not applicable or not evaluated; these are left out of the compliance count. ";
+  if(counts.review) note+=counts.review+" errored or flagged for manual review; these are left out of the compliance count too. ";
+  if(counts.other>(counts.pass+counts.fail+counts.warn))
+    note+="Most values were not recognised and will be ignored. Check the column choice.";
+  msg("mapMsg", note.trim(), S.statusCodes && counts.other===0 ? "good" : "warn");
+  $("st4").className="step done"; $("secRun").hidden=false;
+  if(m.lastScan && !$("runDate").dataset.touched){
+    const dates=S.rows.map(r=>normDate(r[m.lastScan])).filter(Boolean).sort();
+    if(dates.length) $("runDate").value=dates[dates.length-1];
+  }
+  const hosts=new Set(S.rows.map(r=>lc(r[m.host])).filter(Boolean)).size;
+  $("mergePreview").textContent=counts.fail+" failing"+(counts.warn?", "+counts.warn+" warning":"")+
+    " rows across "+hosts+" hosts in this export.";
+  return true;
+}
+
+/* ============================ files ============================ */
+function download(name,text,type){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([text],{ type:type||"text/plain;charset=utf-8" }));
+  a.download=name; document.body.appendChild(a); a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1500);
+}
+function csv(rows){
+  const q=v=>{ const s=String(v==null?"":v); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; };
+  return "\uFEFF"+rows.map(r=>r.map(q).join(",")).join("\r\n");
+}
+/* ============================ export rows ============================ */
+// One column set shared by the CSV and the workbook, so the two never drift.
+// Cells are plain values, or { d:"YYYY-MM-DD" }, { dt:"ISO datetime" }, { v, s:style }.
+const yn=b=>b?"Yes":"No";
+const clip=s=>{ s=String(s==null?"":s); return s.length>32000 ? s.slice(0,32000)+"…" : s; };
+function flatRows({ head, rows }){
+  const flat=c=> c==null ? "" : typeof c==="object" ? ("d" in c ? (c.d||"") : "dt" in c ? (c.dt||"") : (c.v==null?"":c.v)) : c;
+  return [head].concat(rows.map(r=>r.map(flat)));
+}
+function findingRows(){
+  const st=S.state, hasInv=!!st.inventory;
+  const head=["Host","Instance","Rule ID","Rule Name","Result Type","Severity","Test Scope","Additional Data",
+    "Status","First Found","Baseline Dated","Last Seen Failing","Last Scan","Age Days","SLA Days","SLA Status",
+    "Days Over SLA","Age Bucket","Times Seen","Remediated On","Host Not Scanned","Opened In Run",
+    "Owner","Application","Environment","Platform","Network Zone","Middleware Type","In Inventory"];
+  const slaStyle=s=> (s==="Breached"||s==="Closed late") ? ST.breach : s==="Due soon" ? ST.due : ST.ok;
+  const rows=enrich().sort((a,b)=>b.age-a.age).map(f=>[
+    f.host, f.instance||"", f.ruleId, f.ruleName||"", f.kind, f.severity||"", f.scope||"", clip(f.aux),
+    f.state==="open"?"Open":"Remediated", { d:f.firstFound }, yn(f.baseline), { d:f.lastSeenFail }, { d:f.lastScan },
+    f.age, f.slaDays, { v:f.slaStatus, s:slaStyle(f.slaStatus) }, f.over>0?f.over:0, f.bucket, f.occurrences||1,
+    { d:f.remediatedOn }, yn(f.notScanned), f.openedInRun||"",
+    f.owner||"", f.app||"", f.env||"", f.platform||"", f.zone||"", f.mwType||"", hasInv?yn(f.inInventory):""
+  ]);
+  return { head, rows };
+}
+function coverageRows(){
+  const st=S.state, inv=st.inventory;
+  const head=["Host","Owner","Application","Environment","Platform","Network Zone","Middleware Type",
+    "In Inventory","Scanned In Latest Run","Ever Scanned","Coverage","Open Findings","Past SLA"];
+  const openBy={}, breachBy={}, disp={};
+  Object.values(st.findings).forEach(f=>{ disp[lc(f.host)]=f.host; });
+  enrich().filter(f=>f.state==="open").forEach(f=>{ const k=lc(f.host);
+    openBy[k]=(openBy[k]||0)+1; if(f.slaStatus==="Breached") breachBy[k]=(breachBy[k]||0)+1; });
+  const seenNow=lastRunHosts(), ever=new Set();
+  st.runs.forEach(r=>(r.hostList||[]).forEach(h=>ever.add(h)));
+  const all=new Map();
+  if(inv) Object.values(inv.hosts).forEach(r=>all.set(lc(r.host),r.host));
+  [...ever].forEach(h=>{ if(!all.has(h)) all.set(h,disp[h]||h); });
+  const rows=[...all.entries()].sort((a,b)=>a[0]<b[0]?-1:1).map(([k,h])=>{
+    const inInv=!!(inv&&inv.hosts[k]), now=seenNow.has(k), everS=ever.has(k);
+    const c = !inInv ? "Not inventoried" : now ? "Scanned" : everS ? "Missing from latest run" : "Never scanned";
+    return [h, invAttr(h,"owner"), invAttr(h,"app"), invAttr(h,"env"), invAttr(h,"platform"), invAttr(h,"zone"), invAttr(h,"mwType"),
+      inv?yn(inInv):"", yn(now), yn(everS), { v:c, s: c==="Scanned"?ST.ok : c==="Not inventoried"?ST.due : ST.breach },
+      openBy[k]||0, breachBy[k]||0];
+  });
+  return { head, rows };
+}
+function exclCounts(r){
+  // Runs written before the exclusion breakdown existed stored one combined figure.
+  const legacy = r.notApplicable==null && r.unclassified==null && r.reviewRequired==null;
+  return legacy ? [0, 0, r.unreadable||0, 0]
+                : [r.notApplicable||0, r.reviewRequired||0, r.unclassified||0, r.unreadable||0];
+}
+function runRows(){
+  const head=["Run","Ran At (UTC)","Scan Date","Run By","Source Files","Files","Inventory","Rows","Checks Evaluated","Checks Passed","Compliance %","Duplicate Rows","Hosts","New","Still Failing",
+    "Remediated","Reopened","Warnings","Warnings Excluded","Warning Handling","Not Applicable","Review Required","Unclassified","Malformed Rows","Numeric Results","SLA Policy"];
+  const rows=S.state.runs.map(r=>[r.id, { dt:r.ranAt }, { d:r.scanDate }, r.operator, r.source, (r.sourceFiles||[]).length||1, r.inventorySource||"", r.rows,
+    r.evaluated==null?"":r.evaluated, r.passed==null?"":r.passed, r.compliancePct==null?"":{ v:r.compliancePct/100, s:ST.pct1 },
+    r.duplicateRows||0, r.hosts,
+    r.newFindings, r.stillFailing, r.remediated, r.reopened, r.warnings||0, r.warningsIgnored||0,
+    r.warnMode==="ignore"?("Excluded"+(r.warnReason?" — "+r.warnReason:"")):"Tracked as findings", ...exclCounts(r), yn(!!r.codedResults),
+    r.slaPolicy ? slaSummary(cleanSlaPolicy(r.slaPolicy)) : (r.slaDays!=null ? r.slaDays+" days, all findings" : "")]);
+  return { head, rows };
+}
+function changeRows(){
+  const head=["When (UTC)","By","Action","Detail","Count","Reason"];
+  return { head, rows:S.state.changes.map(c=>[{ dt:c.at }, c.operator, c.kind, c.detail, c.count, c.reason]) };
+}
+
+/* ============================ xlsx writer ============================ */
+// Hand-rolled like the reader: OOXML parts zipped in the page, no library, no
+// network. Entries are deflated with CompressionStream where the browser has it
+// and stored uncompressed otherwise; Excel reads both.
+const ST={ bold:1, head:2, date:3, datetime:4, title:5, muted:6, figure:7, pct:8, section:9, breach:10, due:11, ok:12, wrap:13, pct1:14 };
+const XML_HEAD='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const NS_MAIN="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const NS_R="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const NS_REL="http://schemas.openxmlformats.org/package/2006/relationships";
+const RT="http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+const CT_SS="application/vnd.openxmlformats-officedocument.spreadsheetml.";
+const xe=s=>esc(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"");
+function colLetter(n){ let s=""; n++; while(n>0){ const m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=Math.floor((n-1)/26); } return s; }
+function isoToSerial(iso){ return Math.round(Date.UTC(+iso.slice(0,4),+iso.slice(5,7)-1,+iso.slice(8,10))/86400000)+25569; }
+function dtToSerial(iso){ const t=Date.parse(iso); return isNaN(t)?null:t/86400000+25569; }
+
+const CRC_TABLE=(()=>{ const t=new Int32Array(256);
+  for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1); t[n]=c; } return t; })();
+function crc32(b){ let c=-1; for(let i=0;i<b.length;i++) c=CRC_TABLE[(c^b[i])&255]^(c>>>8); return (c^-1)>>>0; }
+async function deflateRaw(bytes){
+  if(typeof CompressionStream==="undefined") return null;
+  try{ const s=new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(s).arrayBuffer()); }catch(e){ return null; }
+}
+async function zipParts(parts){
+  const enc=new TextEncoder(), out=[], cd=[];
+  const d=new Date(), dosTime=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),
+    dosDate=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+  const u16=v=>[v&255,(v>>>8)&255], u32=v=>[v&255,(v>>>8)&255,(v>>>16)&255,(v>>>24)&255];
+  let offset=0;
+  for(const p of parts){
+    const name=enc.encode(p.name), data=enc.encode(p.xml), crc=crc32(data);
+    const comp=await deflateRaw(data), body=comp||data, method=comp?8:0;
+    const common=[...u16(20),...u16(0x0800),...u16(method),...u16(dosTime),...u16(dosDate),
+      ...u32(crc),...u32(body.length),...u32(data.length),...u16(name.length)];
+    const local=new Uint8Array([...u32(0x04034b50),...common,...u16(0)]);
+    out.push(local,name,body);
+    cd.push(new Uint8Array([...u32(0x02014b50),...u16(20),...common,...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(offset)]),name);
+    offset+=local.length+name.length+body.length;
+  }
+  const cdSize=cd.reduce((s,b)=>s+b.length,0);
+  const eocd=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(parts.length),...u16(parts.length),...u32(cdSize),...u32(offset),...u16(0)]);
+  return new Blob([...out,...cd,eocd],{ type:CT_SS+"sheet" });
+}
+
+function sstMake(){
+  const m=new Map();
+  return {
+    idx(s){ let i=m.get(s); if(i===undefined){ i=m.size; m.set(s,i); } return i; },
+    xml(){ let x=XML_HEAD+'<sst xmlns="'+NS_MAIN+'" count="'+m.size+'" uniqueCount="'+m.size+'">';
+      for(const s of m.keys()) x+='<si><t xml:space="preserve">'+xe(s)+'</t></si>'; return x+'</sst>'; }
+  };
+}
+function cellXml(ref,spec,sst){
+  if(spec==null||spec==="") return "";
+  let v=spec, s=0;
+  if(typeof spec==="object"){
+    if("d" in spec){ if(!spec.d) return ""; v=isoToSerial(spec.d); s=spec.s||ST.date; }
+    else if("dt" in spec){ v=spec.dt?dtToSerial(spec.dt):null; if(v==null) return ""; s=spec.s||ST.datetime; }
+    else{ v=spec.v; s=spec.s||0; if(v==null||v==="") return s?'<c r="'+ref+'" s="'+s+'"/>':""; }
+  }
+  const sa=s?' s="'+s+'"':'';
+  if(typeof v==="number") return isFinite(v)?'<c r="'+ref+'"'+sa+'><v>'+v+'</v></c>':"";
+  if(typeof v==="boolean") v=v?"Yes":"No";
+  return '<c r="'+ref+'"'+sa+' t="s"><v>'+sst.idx(String(v))+'</v></c>';
+}
+const relsXml=rels=>XML_HEAD+'<Relationships xmlns="'+NS_REL+'">'+
+  rels.map(r=>'<Relationship Id="'+r.id+'" Type="'+r.type+'" Target="'+r.target+'"/>').join("")+'</Relationships>';
+
+function sheetXml(sh,sst,rel){
+  let maxC=0; sh.rows.forEach(r=>{ if(r&&r.length>maxC) maxC=r.length; });
+  const lastRow=Math.max(1,sh.rows.length), lastCol=Math.max(1,maxC);
+  let x=XML_HEAD+'<worksheet xmlns="'+NS_MAIN+'" xmlns:r="'+NS_R+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>';
+  x+='<dimension ref="A1:'+colLetter(lastCol-1)+lastRow+'"/>';
+  x+='<sheetViews><sheetView workbookViewId="0"'+(sh.tab?' tabSelected="1"':'')+(sh.gridlines===false?' showGridLines="0"':'')+'>';
+  if(sh.freeze) x+='<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>';
+  x+='</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>';
+  if(sh.widths&&sh.widths.length)
+    x+='<cols>'+sh.widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join("")+'</cols>';
+  x+='<sheetData>';
+  sh.rows.forEach((r,i)=>{
+    if(!r||!r.length) return;
+    let cells=""; r.forEach((c,j)=>{ cells+=cellXml(colLetter(j)+(i+1),c,sst); });
+    if(cells) x+='<row r="'+(i+1)+'">'+cells+'</row>';
+  });
+  x+='</sheetData><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>';
+  if(rel.drawing) x+='<drawing r:id="'+rel.drawing+'"/>';
+  if(rel.table) x+='<tableParts count="1"><tablePart r:id="'+rel.table+'"/></tableParts>';
+  return x+'</worksheet>';
+}
+function tableXml(id,name,head,nrows){
+  const ref='A1:'+colLetter(head.length-1)+(Math.max(nrows,1)+1);
+  return XML_HEAD+'<table xmlns="'+NS_MAIN+'" id="'+id+'" name="'+xe(name)+'" displayName="'+xe(name)+'" ref="'+ref+'" totalsRowShown="0">'+
+    '<autoFilter ref="'+ref+'"/><tableColumns count="'+head.length+'">'+
+    head.map((h,i)=>'<tableColumn id="'+(i+1)+'" name="'+xe(h)+'"/>').join("")+
+    '</tableColumns><tableStyleInfo name="TableStyleLight1" showFirstColumn="0" showLastColumn="0" showRowStripes="0" showColumnStripes="0"/></table>';
+}
+function stylesXml(){
+  const font=(extra)=>'<font>'+extra+'<name val="Calibri"/><family val="2"/></font>';
+  return XML_HEAD+'<styleSheet xmlns="'+NS_MAIN+'">'+
+    '<numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd\\ hh:mm"/><numFmt numFmtId="166" formatCode="0.0%"/></numFmts>'+
+    '<fonts count="8">'+
+      font('<sz val="10"/>')+                                              // 0 normal
+      font('<b/><sz val="10"/>')+                                          // 1 bold
+      font('<b/><sz val="10"/><color rgb="FFFFFFFF"/>')+                   // 2 header
+      font('<b/><sz val="16"/><color rgb="FF14181F"/>')+                   // 3 title
+      font('<sz val="10"/><color rgb="FF5B6472"/>')+                       // 4 muted
+      font('<b/><sz val="20"/><color rgb="FF14181F"/>')+                   // 5 figure
+      font('<b/><sz val="12"/><color rgb="FF0F6E68"/>')+                   // 6 section
+      font('<b/><sz val="10"/><color rgb="FFA4262C"/>')+                   // 7 breach text
+    '</fonts>'+
+    '<fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+
+      '<fill><patternFill patternType="solid"><fgColor rgb="FF0F6E68"/><bgColor indexed="64"/></patternFill></fill>'+   // 2 teal
+      '<fill><patternFill patternType="solid"><fgColor rgb="FFFBE9EA"/><bgColor indexed="64"/></patternFill></fill>'+   // 3 red tint
+      '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF3D6"/><bgColor indexed="64"/></patternFill></fill>'+   // 4 amber tint
+      '<fill><patternFill patternType="solid"><fgColor rgb="FFE3F3EC"/><bgColor indexed="64"/></patternFill></fill>'+   // 5 green tint
+    '</fills>'+
+    '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'+
+      '<border><left/><right/><top/><bottom style="thin"><color rgb="FFB9BEB4"/></bottom><diagonal/></border></borders>'+
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+    '<cellXfs count="15">'+
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'+                                            // 0
+      '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'+                              // 1 bold
+      '<xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'+                // 2 head
+      '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'+                    // 3 date
+      '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'+                    // 4 datetime
+      '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>'+                              // 5 title
+      '<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/>'+                              // 6 muted
+      '<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1"/>'+                              // 7 figure
+      '<xf numFmtId="9" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>'+        // 8 percent
+      '<xf numFmtId="0" fontId="6" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>'+              // 9 section
+      '<xf numFmtId="0" fontId="7" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'+                // 10 breach
+      '<xf numFmtId="0" fontId="1" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'+                // 11 due
+      '<xf numFmtId="0" fontId="1" fillId="5" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'+                // 12 ok
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>'+ // 13 wrap
+      '<xf numFmtId="166" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>'+        // 14 percent, one decimal
+    '</cellXfs>'+
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'+
+    '</styleSheet>';
+}
+// Native Excel bar/column chart. spec: { title, dir:"bar"|"col", cats, catRef,
+// series:[{ name, nameRef, vals, ref, color }], pointColors?, anchor:{col0,row0,col1,row1} }
+function chartXml(sp){
+  const strCache=arr=>'<c:ptCount val="'+arr.length+'"/>'+arr.map((v,i)=>'<c:pt idx="'+i+'"><c:v>'+xe(v)+'</c:v></c:pt>').join("");
+  const numCache=arr=>'<c:formatCode>General</c:formatCode><c:ptCount val="'+arr.length+'"/>'+
+    arr.map((v,i)=>'<c:pt idx="'+i+'"><c:v>'+(+v||0)+'</c:v></c:pt>').join("");
+  const fill=c=>'<c:spPr><a:solidFill><a:srgbClr val="'+c+'"/></a:solidFill></c:spPr>';
+  const maxVal=sp.series.reduce((m,s)=>s.vals.reduce((a,b)=>Math.max(a,+b||0),m),0);
+  const ser=sp.series.map((s,i)=>'<c:ser><c:idx val="'+i+'"/><c:order val="'+i+'"/>'+
+    '<c:tx><c:strRef><c:f>'+xe(s.nameRef)+'</c:f><c:strCache>'+strCache([s.name])+'</c:strCache></c:strRef></c:tx>'+
+    fill(s.color)+'<c:invertIfNegative val="0"/>'+
+    (sp.pointColors&&sp.series.length===1 ? sp.pointColors.map((c,j)=>'<c:dPt><c:idx val="'+j+'"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/>'+fill(c)+'</c:dPt>').join("") : "")+
+    '<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>'+
+    '<c:cat><c:strRef><c:f>'+xe(sp.catRef)+'</c:f><c:strCache>'+strCache(sp.cats)+'</c:strCache></c:strRef></c:cat>'+
+    '<c:val><c:numRef><c:f>'+xe(s.ref)+'</c:f><c:numCache>'+numCache(s.vals)+'</c:numCache></c:numRef></c:val>'+
+    '</c:ser>').join("");
+  const horiz=sp.dir==="bar";
+  return XML_HEAD+'<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="'+NS_R+'">'+
+    '<c:roundedCorners val="0"/><c:chart>'+
+    '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1100" b="1"/></a:pPr><a:r><a:rPr lang="en-US" sz="1100" b="1"/><a:t>'+xe(sp.title)+'</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>'+
+    '<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/>'+
+    '<c:barChart><c:barDir val="'+(horiz?"bar":"col")+'"/><c:grouping val="clustered"/><c:varyColors val="0"/>'+ser+
+    '<c:gapWidth val="'+(sp.series.length>1?"60":"40")+'"/><c:axId val="10"/><c:axId val="20"/></c:barChart>'+
+    '<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="'+(horiz?"maxMin":"minMax")+'"/></c:scaling><c:delete val="0"/><c:axPos val="'+(horiz?"l":"b")+'"/>'+
+    '<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>'+
+    '<c:crossAx val="20"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>'+
+    '<c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/></c:scaling><c:delete val="0"/><c:axPos val="'+(horiz?"b":"l")+'"/><c:majorGridlines/>'+
+    '<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>'+
+    '<c:crossAx val="10"/><c:crosses val="'+(horiz?"max":"autoZero")+'"/><c:crossBetween val="between"/>'+(maxVal<10?'<c:majorUnit val="1"/>':'')+'</c:valAx>'+
+    '</c:plotArea>'+
+    (sp.series.length>1?'<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>':'')+
+    '<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>'+
+    '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>'+
+    '</c:chartSpace>';
+}
+function drawingXml(anchors){
+  return XML_HEAD+'<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'+
+    anchors.map((a,i)=>'<xdr:twoCellAnchor editAs="oneCell">'+
+      '<xdr:from><xdr:col>'+a.col0+'</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>'+a.row0+'</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>'+
+      '<xdr:to><xdr:col>'+a.col1+'</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>'+a.row1+'</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'+
+      '<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="'+(i+2)+'" name="Chart '+(i+1)+'"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>'+
+      '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'+
+      '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="'+NS_R+'" r:id="'+a.rId+'"/></a:graphicData></a:graphic></xdr:graphicFrame>'+
+      '<xdr:clientData/></xdr:twoCellAnchor>').join("")+
+    '</xdr:wsDr>';
+}
+// sheets: [{ name, rows, head?, table?, freeze?, widths?, gridlines?, charts?, tab? }]
+async function xlsxBlob(sheets,meta){
+  const sst=sstMake(), parts=[], types=[], wbRels=[], sheetEls=[];
+  let tableN=0, chartN=0, drawingN=0;
+  sheets.forEach((sh,i)=>{
+    const n=i+1, rels=[], rel={};
+    if(sh.table){
+      tableN++; rel.table="rId"+(rels.length+1);
+      rels.push({ id:rel.table, type:RT+"table", target:"../tables/table"+tableN+".xml" });
+      parts.push({ name:"xl/tables/table"+tableN+".xml", xml:tableXml(tableN,sh.table,sh.head,sh.rows.length-1) });
+      types.push('<Override PartName="/xl/tables/table'+tableN+'.xml" ContentType="'+CT_SS+'table+xml"/>');
+    }
+    if(sh.charts&&sh.charts.length){
+      drawingN++; const dRels=[];
+      const anchors=sh.charts.map((c,j)=>{
+        chartN++; dRels.push({ id:"rId"+(j+1), type:RT+"chart", target:"../charts/chart"+chartN+".xml" });
+        parts.push({ name:"xl/charts/chart"+chartN+".xml", xml:chartXml(c) });
+        types.push('<Override PartName="/xl/charts/chart'+chartN+'.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>');
+        return Object.assign({ rId:"rId"+(j+1) }, c.anchor);
+      });
+      parts.push({ name:"xl/drawings/drawing"+drawingN+".xml", xml:drawingXml(anchors) });
+      parts.push({ name:"xl/drawings/_rels/drawing"+drawingN+".xml.rels", xml:relsXml(dRels) });
+      types.push('<Override PartName="/xl/drawings/drawing'+drawingN+'.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>');
+      rel.drawing="rId"+(rels.length+1);
+      rels.push({ id:rel.drawing, type:RT+"drawing", target:"../drawings/drawing"+drawingN+".xml" });
+    }
+    parts.push({ name:"xl/worksheets/sheet"+n+".xml", xml:sheetXml(sh,sst,rel) });
+    if(rels.length) parts.push({ name:"xl/worksheets/_rels/sheet"+n+".xml.rels", xml:relsXml(rels) });
+    types.push('<Override PartName="/xl/worksheets/sheet'+n+'.xml" ContentType="'+CT_SS+'worksheet+xml"/>');
+    wbRels.push({ id:"rId"+n, type:RT+"worksheet", target:"worksheets/sheet"+n+".xml" });
+    sheetEls.push('<sheet name="'+xe(sh.name)+'" sheetId="'+n+'" r:id="rId'+n+'"/>');
+  });
+  wbRels.push({ id:"rId"+(sheets.length+1), type:RT+"styles", target:"styles.xml" });
+  wbRels.push({ id:"rId"+(sheets.length+2), type:RT+"sharedStrings", target:"sharedStrings.xml" });
+  const now=new Date().toISOString().replace(/\.\d+Z$/,"Z");
+  parts.push({ name:"xl/workbook.xml", xml:XML_HEAD+'<workbook xmlns="'+NS_MAIN+'" xmlns:r="'+NS_R+'"><workbookPr/>'+
+    '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="14000"/></bookViews><sheets>'+sheetEls.join("")+'</sheets></workbook>' });
+  parts.push({ name:"xl/_rels/workbook.xml.rels", xml:relsXml(wbRels) });
+  parts.push({ name:"xl/styles.xml", xml:stylesXml() });
+  parts.push({ name:"xl/sharedStrings.xml", xml:sst.xml() });
+  parts.push({ name:"docProps/core.xml", xml:XML_HEAD+'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'+
+    '<dc:title>'+xe(meta.title)+'</dc:title><dc:creator>'+xe(meta.creator)+'</dc:creator>'+
+    '<dcterms:created xsi:type="dcterms:W3CDTF">'+now+'</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">'+now+'</dcterms:modified></cp:coreProperties>' });
+  parts.push({ name:"docProps/app.xml", xml:XML_HEAD+'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Middleware Compliance Tracker</Application></Properties>' });
+  parts.push({ name:"_rels/.rels", xml:relsXml([
+    { id:"rId1", type:RT+"officeDocument", target:"xl/workbook.xml" },
+    { id:"rId2", type:"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", target:"docProps/core.xml" },
+    { id:"rId3", type:RT+"extended-properties", target:"docProps/app.xml" }]) });
+  parts.unshift({ name:"[Content_Types].xml", xml:XML_HEAD+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+
+    '<Override PartName="/xl/workbook.xml" ContentType="'+CT_SS+'sheet.main+xml"/>'+
+    '<Override PartName="/xl/styles.xml" ContentType="'+CT_SS+'styles+xml"/>'+
+    '<Override PartName="/xl/sharedStrings.xml" ContentType="'+CT_SS+'sharedStrings+xml"/>'+
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'+
+    '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'+
+    types.join("")+'</Types>' });
+  return zipParts(parts);
+}
+
+/* ============================ workbook ============================ */
+function autoWidths(head,rows){
+  return head.map((h,i)=>{
+    let w=String(h).length;
+    for(const r of rows.slice(0,500)){
+      const c=r[i];
+      const s= c==null ? "" : typeof c==="object" ? ("d" in c ? "yyyy-mm-dd" : "dt" in c ? "yyyy-mm-dd hh:mm" : String(c.v==null?"":c.v)) : String(c);
+      if(s.length>w) w=s.length;
+    }
+    return Math.min(60,Math.max(8,w+2));
+  });
+}
+function dataSheet(name,tableName,{ head, rows }){
+  return { name, head, table:tableName, freeze:true, widths:autoWidths(head,rows),
+    rows:[head.map(h=>({ v:h, s:ST.head }))].concat(rows.length?rows:[[]]) };
+}
+function dashboardSheet(){
+  const st=S.state, run=st.runs[st.runs.length-1];
+  const all=enrich(), open=all.filter(f=>f.state==="open"), cov=coverage(), hasInv=!!st.inventory;
+  const C={ teal:"0F6E68", red:"A4262C", amber:"B7791F", green:"14634A", grey:"8A9099" };
+  const rows=[], charts=[];
+  let r=0;
+  const put=cells=>{ rows[r++]=cells; };
+  const blank=()=>{ r++; };
+  const ref=(col,r0,r1)=>"Dashboard!$"+colLetter(col)+"$"+r0+":$"+colLetter(col)+"$"+r1;
+  const hdr=(col,sec)=>"Dashboard!$"+colLetter(col)+"$"+(sec.r0-1);
+  const breachCell=n=> n>0 ? { v:n, s:ST.breach } : n;
+  // heading row, header row, data rows, blank row. r0/r1 are 1-based data rows, top is the 0-based heading row.
+  const section=(title,head,data)=>{
+    const top=r;
+    put([{ v:title, s:ST.section }]);
+    put(head.map(h=>({ v:h, s:ST.head })));
+    const r0=r+1; data.forEach(d=>put(d)); const r1=r;
+    blank();
+    return { top, r0, r1 };
+  };
+  // chart to the right of a section, sized to its categories; the next section starts below both
+  const chart=(sec,spec)=>{
+    if(!spec.cats.length) return;
+    const h=Math.max(16, 5+Math.ceil(spec.cats.length*(spec.dir==="bar"?1.3:1)));
+    spec.anchor={ col0:7, row0:sec.top, col1:17, row1:sec.top+h };
+    charts.push(spec);
+    while(r<sec.top+h+1) r++;
+  };
+
+  put([{ v:"Middleware compliance — scan of "+run.scanDate, s:ST.title }]);
+  put([{ v:"Run "+run.id+" of "+st.runs.length+" · prepared "+todayISO()+" by "+run.operator+" · tracker build "+BUILD, s:ST.muted }]);
+  blank();
+  const excl=[];
+  if(run.notApplicable!=null || run.unclassified!=null || run.reviewRequired!=null){
+    if(run.notApplicable) excl.push(run.notApplicable+" not applicable");
+    if(run.reviewRequired) excl.push(run.reviewRequired+" errored or requiring manual review");
+    if(run.unclassified) excl.push(run.unclassified+" unclassified result");
+    if(run.unreadable) excl.push(run.unreadable+" malformed row"+(run.unreadable===1?"":"s"));
+  }else if(run.unreadable) excl.push(run.unreadable+" rows not classified or unreadable");
+  const exclNote = excl.length ? ", excluded from compliance: "+excl.join(", ") : "";
+  [["Source export",run.source],
+   ["Inventory",run.inventorySource||"not used"],
+   ["Rows read",run.rows+" across "+run.hosts+" hosts"+(run.sourceFiles&&run.sourceFiles.length>1?" from "+run.sourceFiles.length+" files":"")+(run.duplicateRows?", "+run.duplicateRows+" duplicates collapsed":"")+exclNote],
+   ["Checks evaluated",run.evaluated==null ? "not recorded for this run" : run.evaluated+" deduplicated checks: "+run.passed+" passed, "+(run.warnings||0)+" warning, "+run.failed+" failed"],
+   ["Compliance",run.compliancePct==null ? "not recorded for this run" : pctText(run.compliancePct)+" of evaluated checks passed ("+complianceScope(run)+")"],
+   ["Remediation SLA","by severity and network zone, days from first found; policy table below"],
+   ["Tracking started",st.trackingStart],
+   ["Warnings",run.warnMode==="ignore" ? "excluded from this run"+(run.warningsIgnored?" ("+run.warningsIgnored+" rows)":"")+(run.warnReason?" — reason: "+run.warnReason:"")+(run.warningsIgnored?" — excluded warnings raise the compliance figure":"") : "tracked as findings and aged like failures, counted as not passing"]
+  ].forEach(m=>put([{ v:m[0], s:ST.muted }, m[1]]));
+  blank();
+
+  const nBreach=open.filter(f=>f.slaStatus==="Breached").length, nDue=open.filter(f=>f.slaStatus==="Due soon").length, nIn=open.length-nBreach-nDue;
+  const sec1=section("Headline",["Measure","Value"],[
+    ["Open findings",open.length],
+    ["Past SLA",{ v:nBreach, s:ST.breach }],
+    ["Due soon",{ v:nDue, s:ST.due }],
+    ["In SLA",{ v:nIn, s:ST.ok }],
+    ["Open failures",open.filter(f=>f.kind==="Failure").length],
+    ["Open warnings",open.filter(f=>f.kind==="Warning").length],
+    ["Mean age of open findings, days",open.length?Math.round(open.reduce((s,f)=>s+f.age,0)/open.length):0],
+    ["Oldest open finding, days",open.reduce((m,f)=>Math.max(m,f.age),0)],
+    ["Baseline dated",open.filter(f=>f.baseline).length],
+    ["On hosts not scanned in this run",open.filter(f=>f.notScanned).length],
+    ["New this run",open.filter(f=>f.openedInRun===run.id).length],
+    ["Remediated this run",all.filter(f=>f.remediatedOn===run.scanDate).length],
+    ["Remediated, all time",all.filter(f=>f.state!=="open").length],
+    ["Checks evaluated this run",run.evaluated==null?"—":run.evaluated],
+    ["Checks passed this run",run.passed==null?"—":run.passed],
+    ["Compliance this run",run.compliancePct==null?"—":{ v:run.compliancePct/100, s:ST.pct1 }]
+  ]);
+  chart(sec1,{ title:"Open findings by SLA status", dir:"col", cats:["Past SLA","Due soon","In SLA"],
+    catRef:ref(0,sec1.r0+1,sec1.r0+3), pointColors:[C.red,C.amber,C.green],
+    series:[{ name:"Open findings", nameRef:hdr(1,sec1), vals:[nBreach,nDue,nIn], ref:ref(1,sec1.r0+1,sec1.r0+3), color:C.teal }] });
+
+  const bucketNames=["0–7","8–30","31–60","61–90","90+"];
+  const bk=bucketNames.map(b=>open.filter(f=>f.bucket===b).length);
+  const sec2=section("Ageing of open findings",["Age, days","Findings","Past SLA"],
+    bucketNames.map((b,i)=>[b, bk[i], breachCell(open.filter(f=>f.bucket===b&&f.slaStatus==="Breached").length)]));
+  chart(sec2,{ title:"Ageing of open findings", dir:"col", cats:bucketNames, catRef:ref(0,sec2.r0,sec2.r1),
+    series:[{ name:"Findings", nameRef:hdr(1,sec2), vals:bk, ref:ref(1,sec2.r0,sec2.r1), color:C.teal }] });
+
+  const sevOrder=["Critical","High","Medium","Low","Info"];
+  const sev={}; open.forEach(f=>{ const s=f.severity||"Not stated"; const o=sev[s]||(sev[s]={ s, open:0, breach:0 }); o.open++; if(f.slaStatus==="Breached") o.breach++; });
+  const sevList=Object.values(sev).sort((a,b)=>{ const i=sevOrder.indexOf(a.s), j=sevOrder.indexOf(b.s); return (i<0?99:i)-(j<0?99:j); });
+  if(sevList.length){
+    const sec3=section("Open findings by severity",["Severity","Open","Past SLA"],sevList.map(o=>[o.s,o.open,breachCell(o.breach)]));
+    chart(sec3,{ title:"Open findings by severity", dir:"col", cats:sevList.map(o=>o.s), catRef:ref(0,sec3.r0,sec3.r1),
+      series:[{ name:"Open", nameRef:hdr(1,sec3), vals:sevList.map(o=>o.open), ref:ref(1,sec3.r0,sec3.r1), color:C.teal },
+              { name:"Past SLA", nameRef:hdr(2,sec3), vals:sevList.map(o=>o.breach), ref:ref(2,sec3.r0,sec3.r1), color:C.red }] });
+  }
+
+  if(hasInv){
+    const missing=cov.notScannedNow.length-cov.neverScanned.length;
+    const sec4=section("Scan coverage",["Measure","Hosts"],[
+      ["Hosts in inventory",cov.inventoryCount],
+      ["Inventory scanned in this run",{ v:cov.pct/100, s:ST.pct }],
+      ["Scanned in this run",cov.scannedNow],
+      ["Missing from this run, scanned before",missing],
+      ["Never scanned",cov.neverScanned.length],
+      ["Scanned but not inventoried",cov.notInventoried.length]
+    ]);
+    // chart categories are read from the cells above, so those labels stay short
+    chart(sec4,{ title:"Scan coverage, hosts", dir:"col", cats:["Scanned in this run","Missing from this run, scanned before","Never scanned","Scanned but not inventoried"],
+      catRef:ref(0,sec4.r0+2,sec4.r0+5), pointColors:[C.green,C.amber,C.red,C.grey],
+      series:[{ name:"Hosts", nameRef:hdr(1,sec4), vals:[cov.scannedNow,missing,cov.neverScanned.length,cov.notInventoried.length], ref:ref(1,sec4.r0+2,sec4.r0+5), color:C.teal }] });
+  }
+
+  for(const [key,label] of mappedDims()){
+    const by={};
+    open.forEach(f=>{ const g=f[key]||"(not recorded)";
+      const o=by[g]||(by[g]={ g, hosts:new Set(), open:0, breach:0, oldest:0 });
+      o.hosts.add(lc(f.host)); o.open++; if(f.slaStatus==="Breached") o.breach++; o.oldest=Math.max(o.oldest,f.age); });
+    const list=Object.values(by).sort((a,b)=>b.breach-a.breach||b.open-a.open);
+    if(!list.length) continue;
+    const sec=section("Open findings by "+label.toLowerCase(),[label,"Hosts","Open","Past SLA","Oldest, days"],
+      list.map(o=>[o.g,o.hosts.size,o.open,breachCell(o.breach),o.oldest]));
+    const top=list.slice(0,12), r1=sec.r0+top.length-1;
+    chart(sec,{ title:"Open and past-SLA findings by "+label.toLowerCase()+(list.length>12?" (top 12)":""), dir:"bar",
+      cats:top.map(o=>o.g), catRef:ref(0,sec.r0,r1),
+      series:[{ name:"Open", nameRef:hdr(2,sec), vals:top.map(o=>o.open), ref:ref(2,sec.r0,r1), color:C.teal },
+              { name:"Past SLA", nameRef:hdr(3,sec), vals:top.map(o=>o.breach), ref:ref(3,sec.r0,r1), color:C.red }] });
+  }
+
+  const byRule={};
+  open.forEach(f=>{ const o=byRule[f.ruleId]||(byRule[f.ruleId]={ id:f.ruleId, name:f.ruleName||"", sev:f.severity||"", hosts:0, breach:0 });
+    o.hosts++; if(f.slaStatus==="Breached") o.breach++; if(!o.name&&f.ruleName) o.name=f.ruleName; });
+  const rules=Object.values(byRule).sort((a,b)=>b.breach-a.breach||b.hosts-a.hosts).slice(0,15);
+  if(rules.length){
+    const sec5=section("Rules with the most open findings (top 15)",["Rule ID","Failing","Past SLA","Severity","Rule name"],
+      rules.map(o=>[o.id,o.hosts,breachCell(o.breach),o.sev,o.name]));
+    chart(sec5,{ title:"Rules with the most open findings", dir:"bar", cats:rules.map(o=>o.id), catRef:ref(0,sec5.r0,sec5.r1),
+      series:[{ name:"Failing", nameRef:hdr(1,sec5), vals:rules.map(o=>o.hosts), ref:ref(1,sec5.r0,sec5.r1), color:C.teal },
+              { name:"Past SLA", nameRef:hdr(2,sec5), vals:rules.map(o=>o.breach), ref:ref(2,sec5.r0,sec5.r1), color:C.red }] });
+  }
+
+  const sec6=section("Run history",["Scan date","Run","Hosts","New","Still failing","Remediated","Reopened"],
+    st.runs.map(x=>[x.scanDate, x.id, x.hosts, x.newFindings, x.stillFailing, x.remediated, x.reopened]));
+  chart(sec6,{ title:"Findings opened and remediated per run", dir:"col", cats:st.runs.map(x=>x.scanDate), catRef:ref(0,sec6.r0,sec6.r1),
+    series:[{ name:"New", nameRef:hdr(3,sec6), vals:st.runs.map(x=>x.newFindings), ref:ref(3,sec6.r0,sec6.r1), color:C.teal },
+            { name:"Remediated", nameRef:hdr(5,sec6), vals:st.runs.map(x=>x.remediated), ref:ref(5,sec6.r0,sec6.r1), color:C.green },
+            { name:"Reopened", nameRef:hdr(6,sec6), vals:st.runs.map(x=>x.reopened), ref:ref(6,sec6.r0,sec6.r1), color:C.amber }] });
+
+  const pol=st.slaPolicy;
+  section("Remediation SLA policy in force, days from first found",["Severity"].concat(pol.zones).concat(["Other zones or not inventoried"]),
+    SLA_BANDS.map(([band,label])=>[label].concat(pol.zones.map(z=>pol.rows[band][z])).concat([pol.rows[band].default])));
+
+  put([{ v:"Basis of preparation", s:ST.section }]);
+  const notes=[
+    "The compliance export carries only the latest scan result. First-found dates are maintained by the tracker: a failure is dated from the run in which it first appeared, keeps that date while it persists, and is closed when the rule next passes.",
+    "A finding that fails again after closure starts a new cycle with a new date. The earlier cycle is kept in the tracking file.",
+    "Findings present on the first tracked run are marked baseline and dated from "+st.trackingStart+". Their true age is older than shown.",
+    "Hosts absent from an export are not treated as remediated. Their findings remain open and the hosts are reported under coverage.",
+    "Each finding is measured against the SLA for its severity and the network zone of its host. A finding is past SLA once its age exceeds that figure, and due soon once it is within a tenth of the figure or seven days, whichever is longer.",
+    "Compliance is the share of evaluated checks that passed: passed ÷ (passed + warning + failure), counted once per host, instance and rule. It covers only the checks present in this run's export, so a run that scanned part of the estate can show high compliance while findings stay open elsewhere; read it with the coverage figures above. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer's direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure.",
+    "Runs recorded before the compliance figure existed show a dash rather than a reconstructed value.",
+    run.codedResults ? "Results in the source export are numeric: 0 is read as pass, 1 as warning and 2 as failed." : "",
+    run.warnMode==="ignore" ? "Warnings were excluded from this run at the preparer's direction"+(run.warningsIgnored?" ("+run.warningsIgnored+" rows)":"")+(run.warnReason?" — reason: "+run.warnReason:"")+". Excluded warnings leave the evaluated count, so they raise the compliance figure." : "Warnings are tracked as findings and aged on the same basis as failures; they are labelled separately throughout and count as not passing.",
+    "Corrections (run reversals, removals, inventory reloads) are on the Changes sheet with operator, date and reason. Every mapped export and inventory field is on the Findings sheet."
+  ].filter(Boolean);
+  notes.forEach(n=>put([{ v:n, s:ST.muted }]));
+
+  return { name:"Dashboard", rows, charts, gridlines:false, tab:true,
+    widths:[46,16,14,14,14,14,14,3,10,10,10,10,10,10,10,10,10,10] };
+}
+async function buildWorkbook(){
+  const st=S.state, run=st.runs[st.runs.length-1];
+  if(!run){ msg("exportMsg","Load a run first.","err"); return; }
+  msg("exportMsg","Building the workbook…","warn");
+  try{
+    const sheets=[ dashboardSheet(),
+      dataSheet("Findings","Findings",findingRows()),
+      dataSheet("Coverage","Coverage",coverageRows()),
+      dataSheet("Runs","RunLog",runRows()),
+      dataSheet("Changes","ChangeLog",changeRows()) ];
+    const blob=await xlsxBlob(sheets,{ title:"Middleware compliance — "+run.scanDate, creator:run.operator });
+    download("middleware-compliance-"+run.scanDate+".xlsx", blob, CT_SS+"sheet");
+    msg("exportMsg","Workbook built for run "+run.id+" ("+run.scanDate+"): dashboard, findings, coverage, runs and change log.","good");
+  }catch(e){ msg("exportMsg","Could not build the workbook: "+e.message,"err"); }
+}
+
+/* ============================ final report ============================ */
+function finalReport(){
+  const st=S.state, run=st.runs[st.runs.length-1];
+  if(!run){ msg("exportMsg","Load a run first.","err"); return; }
+  const all=enrich(), open=all.filter(f=>f.state==="open");
+  const cov=coverage(), hasInv=!!st.inventory;
+  const dims=tableDims(), hasInst=anyInstance();
+  const hostHead=["Host"].concat(hasInst?["Instance"]:[]).concat(dims.map(d=>d[2]));
+  const hostCells=f=>[f.host].concat(hasInst?[f.instance||""]:[]).concat(dims.map(d=>f[d[0]]||""));
+  const breach=open.filter(f=>f.slaStatus==="Breached").sort((a,b)=>b.age-a.age);
+  const closedThisRun=all.filter(f=>f.remediatedOn===run.scanDate);
+  const newThisRun=open.filter(f=>f.openedInRun===run.id);
+  const compTxt=pctText(run.compliancePct);
+  const compCls = run.compliancePct==null ? "" : run.compliancePct<80 ? "r" : run.compliancePct<95 ? "o" : "g";
+  const excl=[];
+  if(run.notApplicable!=null || run.unclassified!=null || run.reviewRequired!=null){
+    if(run.notApplicable) excl.push(run.notApplicable+" not applicable");
+    if(run.reviewRequired) excl.push(run.reviewRequired+" errored or requiring manual review");
+    if(run.unclassified) excl.push(run.unclassified+" unclassified result");
+    if(run.unreadable) excl.push(run.unreadable+" malformed row"+(run.unreadable===1?"":"s"));
+  }else if(run.unreadable) excl.push(run.unreadable+" rows not classified or unreadable");
+  const exclNote = excl.length ? ", excluded from compliance: "+excl.join(", ") : "";
+
+  const buckets=["0–7","8–30","31–60","61–90","90+"].map(b=>({ b, n:open.filter(f=>f.bucket===b).length }));
+  const sevOrder=["Critical","High","Medium","Low","Info"];
+  const sev={}; open.forEach(f=>{ const s=f.severity||"Not stated"; sev[s]=(sev[s]||0)+1; });
+  const sevRows=Object.keys(sev).sort((a,b)=>{
+    const i=sevOrder.indexOf(a), j=sevOrder.indexOf(b);
+    return (i<0?99:i)-(j<0?99:j);
+  }).map(s=>[s,sev[s]]);
+
+  const groupRows=(field)=>{
+    const by={};
+    open.forEach(f=>{ const g=f[field]||"(not recorded)";
+      const o=by[g]||(by[g]={ g, open:0, breach:0, hosts:new Set() });
+      o.open++; if(f.slaStatus==="Breached") o.breach++; o.hosts.add(f.host); });
+    return Object.values(by).sort((a,b)=>b.breach-a.breach||b.open-a.open)
+      .map(r=>[r.g, r.hosts.size, r.open, r.breach]);
+  };
+
+  const t=(head,rows)=> '<table><thead><tr>'+head.map(h=>'<th>'+esc(h)+'</th>').join("")+
+    '</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join("")+'</tr>').join("")+'</tbody></table>';
+
+  const html='<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'+
+  '<title>Middleware compliance report — '+esc(run.scanDate)+'</title><style>'+
+  'body{font-family:"Segoe UI",system-ui,Arial,sans-serif;color:#14181F;max-width:1000px;margin:0 auto;padding:34px 24px 70px;line-height:1.5;font-variant-numeric:tabular-nums}'+
+  'h1{font-size:25px;margin:0 0 4px;letter-spacing:-.02em}h2{font-size:17px;margin:32px 0 10px;padding-bottom:6px;border-bottom:1px solid #D8DBD4}'+
+  'h3{font-size:14px;margin:20px 0 6px}.sub{color:#5B6472;font-size:13.5px;margin:0 0 20px}'+
+  'table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0 14px}'+
+  'th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #E4E6E1}th{font-size:12px;color:#5B6472;background:#F1F2EF}'+
+  '.meta{background:#F1F2EF;border:1px solid #D8DBD4;padding:14px 16px;font-size:13px;margin-bottom:20px}'+
+  '.meta div{margin:2px 0}.figs{display:flex;flex-wrap:wrap;gap:1px;background:#D8DBD4;border:1px solid #D8DBD4;margin:12px 0 20px}'+
+  '.f{background:#fff;padding:13px 16px;flex:1 1 128px}.f b{display:block;font-size:27px;font-weight:600;letter-spacing:-.03em}'+
+  '.f span{font-size:12px;color:#5B6472}.r{color:#A4262C}.o{color:#8A5A00}.g{color:#14634A}'+
+  'p{color:#5B6472;font-size:13.5px;max-width:82ch}.note{font-size:12.5px;color:#5B6472;border-left:3px solid #B9BEB4;padding:8px 12px;margin:10px 0}'+
+  '@media print{body{padding:0}h2{break-after:avoid}table{break-inside:auto}tr{break-inside:avoid}}'+
+  '</style></head><body>'+
+  '<h1>Middleware compliance report</h1>'+
+  '<p class="sub">Scan date '+esc(run.scanDate)+' · prepared '+esc(new Date().toISOString().slice(0,10))+' · tracker build '+BUILD+'</p>'+
+  '<div class="meta">'+
+    '<div>Source export: '+esc(run.source)+'</div>'+
+    '<div>Inventory: '+esc(run.inventorySource||"not used")+'</div>'+
+    '<div>Prepared by: '+esc(run.operator)+'</div>'+
+    '<div>Rows read: '+run.rows+' across '+run.hosts+' hosts'+(run.sourceFiles&&run.sourceFiles.length>1?' from '+run.sourceFiles.length+' files':'')+(run.duplicateRows?', '+run.duplicateRows+' duplicate rows collapsed, worst result kept':'')+exclNote+'</div>'+
+    (run.evaluated==null
+      ? '<div>Compliance: not recorded for this run</div>'
+      : '<div>Checks evaluated: '+run.evaluated+' deduplicated checks — '+run.passed+' passed, '+(run.warnings||0)+' warning, '+run.failed+' failed</div>'+
+        '<div>Compliance: '+esc(compTxt)+' of evaluated checks passed</div>'+
+        '<div>Compliance scope: '+esc(complianceScope(run))+' · only checks present in this export are evaluated</div>')+
+    '<div>Remediation SLA: by severity and network zone, days from first found (policy in basis of preparation)</div>'+
+    '<div>Tracking started: '+esc(st.trackingStart)+' · run '+run.id+' of '+st.runs.length+'</div>'+
+  '</div>'+
+  '<div class="figs">'+
+    '<div class="f"><b class="'+compCls+'">'+esc(compTxt)+'</b><span>Compliance, latest run · '+esc(complianceScope(run))+'</span></div>'+
+    '<div class="f"><b>'+(run.passed==null?"—":esc(run.passed))+'</b><span>Checks passed</span></div>'+
+    '<div class="f"><b class="r">'+breach.length+'</b><span>Past SLA</span></div>'+
+    '<div class="f"><b class="o">'+open.filter(f=>f.slaStatus==="Due soon").length+'</b><span>Due soon</span></div>'+
+    '<div class="f"><b>'+open.filter(f=>f.kind==="Failure").length+'</b><span>Open failures</span></div>'+
+    '<div class="f"><b class="o">'+open.filter(f=>f.kind==="Warning").length+'</b><span>Open warnings</span></div>'+
+    '<div class="f"><b>'+newThisRun.length+'</b><span>New this run</span></div>'+
+    '<div class="f"><b class="g">'+closedThisRun.length+'</b><span>Closed this run</span></div>'+
+    (cov.pct!==null?'<div class="f"><b class="'+(cov.pct<95?"o":"g")+'">'+cov.pct+'%</b><span>Inventory scanned</span></div>':'')+
+  '</div>'+
+  (hasInv?'<h2>Scan coverage</h2>'+
+    t(["Measure","Hosts"],[
+      ["Hosts in inventory",cov.inventoryCount],
+      ["Scanned in this run",cov.scannedNow],
+      ["In inventory, missing from this run",cov.notScannedNow.length],
+      ["In inventory, never scanned",cov.neverScanned.length],
+      ["Scanned but not inventoried",cov.notInventoried.length]
+    ])+
+    (cov.neverScanned.length?'<h3>Hosts never scanned</h3>'+
+      t(["Host"].concat(dims.map(d=>d[2])),cov.neverScanned.sort().map(h=>[h].concat(dims.map(d=>invAttr(h,d[0]))))):'')+
+    (cov.notInventoried.length?'<h3>Scanned but not in the inventory</h3>'+
+      t(["Host"],cov.notInventoried.sort().map(h=>[h])):'')
+  :'')+
+  '<h2>Ageing of open findings</h2>'+
+  t(["Age, days","Findings"],buckets.map(b=>[b.b,b.n]))+
+  t(["Severity","Open findings"],sevRows)+
+  mappedDims().map(d=>'<h2>Open findings by '+esc(d[1].toLowerCase())+'</h2>'+t([d[1],"Hosts","Open","Past SLA"],groupRows(d[0]))).join("")+
+  '<h2>Findings past SLA</h2>'+
+  (breach.length? t(hostHead.concat(["Rule ID","Rule name","Severity","First found","Age","Days over"]),
+    breach.map(f=>hostCells(f)
+      .concat([f.ruleId,f.ruleName||"",f.severity||"",f.firstFound+(f.baseline?" (baseline)":""),f.age,f.over])))
+    : '<p>No open finding has exceeded the remediation SLA.</p>')+
+  '<h2>All open findings</h2>'+
+  t(hostHead.concat(["Rule ID","Rule name","Result","Severity","First found","Age","SLA status"]),
+    open.sort((a,b)=>b.age-a.age).map(f=>hostCells(f)
+      .concat([f.ruleId,f.ruleName||"",f.kind,f.severity||"",f.firstFound+(f.baseline?" (baseline)":""),f.age,f.slaStatus])))+
+  (closedThisRun.length?'<h2>Remediated in this run</h2>'+
+    t(hostHead.concat(["Rule ID","Rule name","First found","Closed","Days open"]),
+      closedThisRun.map(f=>hostCells(f).concat([f.ruleId,f.ruleName||"",f.firstFound,f.remediatedOn,f.age]))):'')+
+  '<h2>Basis of preparation</h2>'+
+  '<p>The compliance export carries only the latest scan result. First-found dates are maintained separately by the tracker: a failure is dated from the run in which it first appeared, keeps that date while it persists, and is closed when the rule next passes. A finding that fails again after closure starts a new cycle with a new date.</p>'+
+  (run.codedResults?'<p>Results in the source export are numeric: 0 is read as pass, 1 as warning and 2 as failed.</p>':'')+
+  '<p>Warnings: '+(run.warnMode==="ignore"
+    ? 'excluded from this run at the preparer\u2019s direction'+(run.warningsIgnored?' ('+run.warningsIgnored+' rows)':'')+(run.warnReason?' \u2014 reason recorded: '+esc(run.warnReason):'')+'. Excluded warnings leave the evaluated count, so they raise the compliance figure above what it would be if warnings counted as not passing.'
+    : 'tracked as findings and aged on the same basis as failures, shown separately throughout, and counted as not passing in the compliance figure.')+'</p>'+
+  '<p>Findings present on the first tracked run are marked baseline and dated from '+esc(st.trackingStart)+'. Their true age is older than shown. Hosts absent from an export are not treated as remediated; their findings remain open and the hosts are reported under coverage.</p>'+
+  '<p>Compliance is the share of evaluated checks that passed: passed \u00f7 (passed + warning + failure), counted once per host, instance and rule with duplicate rows collapsed to the worst result. It is measured only over the checks present in this run\u2019s export: hosts the export did not cover contribute neither a pass nor a failure, so a run covering part of the estate can show high compliance while findings stay open elsewhere. Read it together with the scan coverage above. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer\u2019s direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure. A run recorded before this figure existed shows a dash; no value has been reconstructed.</p>'+
+  '<h3>Remediation SLA policy in force, days from first found</h3>'+
+  t(["Severity"].concat(st.slaPolicy.zones).concat(["Other zones or not inventoried"]),
+    SLA_BANDS.map(([band,label])=>[label].concat(st.slaPolicy.zones.map(z=>st.slaPolicy.rows[band][z])).concat([st.slaPolicy.rows[band].default])))+
+  '<p>Each finding is measured against the figure for its severity and the network zone of its host from the inventory. It is past SLA once its age exceeds that figure, and due soon once within a tenth of the figure or seven days, whichever is longer.</p>'+
+  (st.changes.length?'<h3>Corrections recorded</h3>'+
+    t(["When","By","Action","Detail","Count","Reason"],
+      st.changes.slice(-30).reverse().map(c=>[c.at.slice(0,16).replace("T"," "),c.operator,c.kind,c.detail,c.count,c.reason])):'')+
+  '<h3>Run history</h3>'+
+  t(["Run","Scan date","Prepared by","Source","Hosts","New","Remediated","Reopened","Evaluated","Compliance"],
+    [...st.runs].reverse().map(r=>[r.id,r.scanDate,r.operator,r.source,r.hosts,r.newFindings,r.remediated,r.reopened,r.evaluated==null?"—":r.evaluated,pctText(r.compliancePct)]))+
+  '</body></html>';
+
+  download("compliance-report-"+run.scanDate+".html", html, "text/html");
+  msg("exportMsg","Report built for run "+run.id+" ("+run.scanDate+"). Open it in a browser to read or print to PDF.","good");
+}
+
+/* ============================ wiring ============================ */
+$("build").textContent="build "+BUILD;
+$("runDate").value=todayISO();
+$("runDate").addEventListener("input",e=>e.target.dataset.touched="1");
+
+$("btnNewState").onclick=()=>{
+  if(S.state&&S.state.runs.length&&!confirm("Discard the tracking file currently loaded and start again from nothing?")) return;
+  S.state=newState(); S.stateHandle=null; S.selected.clear();
+  $("st1").className="step done"; $("secInv").hidden=false;
+  $("h1").textContent="New file, tracking from "+S.state.trackingStart;
+  msg("stateMsg","Tracking starts today. Everything failing in the first export is marked baseline dated, because its true start date cannot be known.","warn");
+  renderAll();
+};
+$("btnOpenState").onclick=async()=>{
+  if(window.showOpenFilePicker){
+    try{
+      const [h]=await window.showOpenFilePicker({ types:[{ description:"Tracking file", accept:{ "application/json":[".json"] }}] });
+      const file=await h.getFile();
+      applyState(JSON.parse(await file.text()), file.name); S.stateHandle=h; return;
+    }catch(e){ if(e&&e.name==="AbortError") return; }
+  }
+  $("stateInput").click();
+};
+$("stateInput").onchange=async e=>{
+  const file=e.target.files[0]; if(!file) return;
+  try{ applyState(JSON.parse(await file.text()), file.name); }
+  catch(err){ msg("stateMsg","Could not read that tracking file: "+err.message,"err"); }
+  e.target.value="";
+};
+function applyState(obj,name){
+  try{
+    S.state=validateState(obj); S.selected.clear();
+    $("st1").className="step done"; $("secInv").hidden=false;
+    if(S.state.inventory){ $("st2").className="step done"; $("secImport").hidden=false; }
+    const last=S.state.runs[S.state.runs.length-1];
+    $("h1").textContent = last ? "Last run "+last.scanDate+" by "+last.operator : "No runs recorded yet";
+    msg("stateMsg","Loaded "+name+".","good");
+    renderAll();
+  }catch(err){ msg("stateMsg",err.message,"err"); }
+}
+
+/* inventory */
+function wireDrop(dropId,inputId,handler){
+  $(dropId).onclick=()=>$(inputId).click();
+  $(inputId).onchange=e=>{ if(e.target.files[0]) handler(e.target.files[0],[...e.target.files]); e.target.value=""; };
+  ["dragenter","dragover"].forEach(ev=>$(dropId).addEventListener(ev,e=>{ e.preventDefault(); $(dropId).classList.add("over"); }));
+  ["dragleave","drop"].forEach(ev=>$(dropId).addEventListener(ev,e=>{ e.preventDefault(); $(dropId).classList.remove("over"); }));
+  $(dropId).addEventListener("drop",e=>{ const f=e.dataTransfer.files[0]; if(f) handler(f,[...e.dataTransfer.files]); });
+}
+wireDrop("invDrop","invInput",async file=>{
+  msg("invMsg","");
+  try{
+    const grid=await readAnyFile(file);
+    const { headers }=rowsToObjects(grid);
+    if(!headers.length){ msg("invMsg","No columns found in that file.","err"); return; }
+    S.invGrid=grid; S.invHeaders=headers; S.invSource=file.name;
+    S.invMapping=autoMap(headers,INV_FIELDS);
+    $("invMapWrap").hidden=false;
+    renderInvMaps();
+  }catch(e){
+    msg("invMsg", e.message==="nodecomp"
+      ? "This browser cannot open Excel files. Save the inventory as CSV and try again."
+      : "Could not read that file: "+e.message,"err");
+  }
+});
+$("btnInvApply").onclick=applyInventory;
+$("btnInvCancel").onclick=()=>{ $("invMapWrap").hidden=true; S.invGrid=null; msg("invMsg",""); };
+$("btnInvSkip").onclick=()=>{ $("st2").className="step skip"; $("secImport").hidden=false; $("secImport").scrollIntoView({behavior:"smooth",block:"start"}); };
+$("btnInvClear").onclick=()=>{
+  const reason=prompt("Removing the stored inventory. Coverage reporting will stop until a new one is loaded.\n\nWhy? (recorded in the change log)");
+  if(reason===null) return;
+  S.state.inventory=null;
+  logChange("inventory-removed","",reason.trim()||"not stated",0);
+  msg("invMsg","Inventory removed.","warn");
+  renderAll();
+};
+
+/* raw export */
+wireDrop("drop","fileInput",async (first,files)=>{
+  msg("importMsg","");
+  const problems=[];
+  for(const file of files){
+    try{ const r=acceptGrid(await readAnyFile(file), file.name); if(r) problems.push(r); }
+    catch(e){
+      problems.push(file.name+": "+(e.message==="nodecomp"
+        ? "this browser cannot open Excel files. Save the export as CSV and try again."
+        : "could not read it ("+e.message+"). Saving the export as CSV usually resolves it."));
+    }
+  }
+  if(problems.length) msg("importMsg",problems.join(" "),"err");
+});
+// Adds one export to the run being assembled. Batches must share the same columns.
+// Returns a message if the file was refused, otherwise nothing.
+function acceptGrid(grid,label){
+  const { headers, rows }=rowsToObjects(grid);
+  if(!rows.length) return label+": no data rows found.";
+  if(S.files.length){
+    const have=new Set(S.headers), same=headers.length===have.size && headers.every(h=>have.has(h));
+    if(!same) return label+": its columns differ from "+S.files[0].name+", so it was not added. Batches of one export must share the same columns.";
+    if(S.files.some(f=>f.name===label)) return label+" is already loaded.";
+  }else{
+    S.headers=headers; S.mapping=autoMap(headers,FIELDS);
+  }
+  S.files.push({ name:label, rows });
+  S.rows=S.files.flatMap(f=>f.rows);
+  S.sourceName=S.files.map(f=>f.name).join(" + ");
+  renderFileList();
+  $("st3").className="step done";
+  $("h4").textContent=S.rows.length+" rows, "+S.headers.length+" columns, from "+(S.files.length===1?label:S.files.length+" files");
+  $("secMap").hidden=false; renderMaps();
+  if(S.files.length===1) $("secMap").scrollIntoView({ behavior:"smooth", block:"start" });
+}
+function renderFileList(){
+  const box=$("fileList");
+  box.hidden=!S.files.length; $("btnFilesClear").hidden=!S.files.length;
+  if(!S.files.length) return;
+  const hosts=new Set();
+  if(S.mapping.host) S.rows.forEach(r=>{ const h=lc(r[S.mapping.host]); if(h) hosts.add(h); });
+  box.className="filelist";
+  box.innerHTML='<table><thead><tr><th class="nosort">Loaded for this run</th><th class="nosort">Rows</th><th class="nosort"></th></tr></thead><tbody>'+
+    S.files.map((f,i)=>'<tr><td>'+esc(f.name)+'</td><td>'+f.rows.length+'</td><td><button class="quiet" data-i="'+i+'">Remove</button></td></tr>').join("")+
+    '<tr><td style="color:var(--ink-soft)">'+S.files.length+' file'+(S.files.length===1?'':'s')+(hosts.size?', '+hosts.size+' distinct hosts':'')+'</td><td style="font-weight:600">'+S.rows.length+'</td><td></td></tr>'+
+    '</tbody></table>';
+  box.querySelectorAll("button[data-i]").forEach(b=>b.onclick=()=>removeFile(+b.dataset.i));
+}
+function removeFile(i){
+  S.files.splice(i,1);
+  if(!S.files.length){ clearFiles(); return; }
+  S.rows=S.files.flatMap(f=>f.rows); S.sourceName=S.files.map(f=>f.name).join(" + ");
+  renderFileList();
+  $("h4").textContent=S.rows.length+" rows, "+S.headers.length+" columns, from "+(S.files.length===1?S.files[0].name:S.files.length+" files");
+  checkMapping();
+}
+function clearFiles(){
+  S.files=[]; S.rows=[]; S.headers=[]; S.mapping={}; S.sourceName="";
+  renderFileList(); msg("importMsg","");
+  $("st3").className="step"; $("h4").textContent="";
+  $("secMap").hidden=true; $("secRun").hidden=true; $("st4").className="step";
+}
+$("btnFilesClear").onclick=clearFiles;
+$("btnPasteToggle").onclick=()=>{ $("pasteBox").hidden=!$("pasteBox").hidden; };
+$("btnPasteLoad").onclick=()=>{
+  const t=$("pasteArea").value;
+  if(!t.trim()){ msg("importMsg","Nothing pasted yet.","err"); return; }
+  const n=S.files.filter(f=>/^pasted rows/.test(f.name)).length;
+  const r=acceptGrid(parseDelimited(t),"pasted rows"+(n?" "+(n+1):""));
+  if(r) msg("importMsg",r,"err"); else $("pasteArea").value="";
+};
+
+$("btnMerge").onclick=()=>{
+  if(!checkMapping()) return;
+  let warnReason="";
+  if(($("warnMode").value||"finding")==="ignore"){
+    const m=S.mapping; let w=0;
+    for(const row of S.rows) if(normStatus(row[m.status])==="warn") w++;
+    if(w>0){
+      const reason=prompt("Excluding warnings removes them from the evaluated count, which raises the compliance figure.\n\nWhy are warnings excluded from this run? (recorded in the run log)");
+      if(reason===null) return;
+      if(!reason.trim()){ alert("A reason is required to exclude warnings from a run."); return; }
+      warnReason=reason.trim();
+    }
+  }
+  const r=merge(warnReason);
+  let text="Run recorded: "+r.nNew+" new, "+r.nStill+" still failing, "+r.nClosed+" remediated, "+r.nReopened+" reopened, across "+r.hosts+" hosts.";
+  text+=" Compliance: "+(r.compliancePct==null?"not measured":pctText(r.compliancePct)+" of "+r.evaluated+" evaluated checks passed ("+r.nPass+" passed, "+r.nFail+" failed, "+r.nWarn+" warning)")+".";
+  if(r.nWarn) text+=" Warnings count as not passing.";
+  if(r.nWarnIgnored) text+=" "+r.nWarnIgnored+" warning(s) excluded at your direction are outside the evaluated count.";
+  if(warnReason) text+=" Reason recorded: "+warnReason+".";
+  if(r.notScanned) text+=" "+r.notScanned+" inventory host(s) were not in this export.";
+  if(r.notInventoried) text+=" "+r.notInventoried+" scanned host(s) are not in the inventory.";
+  if(r.nNA) text+=" "+r.nNA+" row(s) marked not applicable or not evaluated, outside the count.";
+  if(r.nReview) text+=" "+r.nReview+" row(s) errored or need manual review, outside the count.";
+  if(r.nOther) text+=" "+r.nOther+" row(s) had a result the tracker could not classify, outside the count.";
+  if(r.nSkipped) text+=" "+r.nSkipped+" malformed row(s) with no host or rule were skipped.";
+  if(r.nDup) text+=" "+r.nDup+" duplicate rows collapsed, worst result kept.";
+  if(r.files>1) text+=" "+r.files+" files were combined.";
+  if(r.isFirstRun) text+=" All findings from this first run are baseline dated.";
+  text+=" If this was the wrong file, revert it on the corrections tab.";
+  msg("runMsg",text,"good");
+  $("st5").className="step done";
+  S.selected.clear(); renderAll();
+  clearFiles();
+  $("secExport").scrollIntoView({ behavior:"smooth", block:"center" });
+};
+
+$("btnSaveState").onclick=async()=>{
+  const text=JSON.stringify(S.state,null,2);
+  if(S.stateHandle){
+    try{ const w=await S.stateHandle.createWritable(); await w.write(text); await w.close();
+      msg("exportMsg","Saved back to the tracking file.","good"); return; }catch(e){}
+  }
+  if(window.showSaveFilePicker){
+    try{
+      const h=await window.showSaveFilePicker({ suggestedName:"compliance-tracking.json",
+        types:[{ description:"Tracking file", accept:{ "application/json":[".json"] }}] });
+      const w=await h.createWritable(); await w.write(text); await w.close();
+      S.stateHandle=h; msg("exportMsg","Saved. Put this file back on the shared drive.","good"); return;
+    }catch(e){ if(e&&e.name==="AbortError") return; }
+  }
+  download("compliance-tracking.json",text,"application/json");
+};
+$("btnReport").onclick=finalReport;
+$("btnXlsx").onclick=buildWorkbook;
+$("btnCsvFindings").onclick=()=>download("findings-"+todayISO()+".csv",csv(flatRows(findingRows())),"text/csv");
+$("tabs").onclick=e=>{
+  const b=e.target.closest(".tab"); if(!b) return;
+  S.tab=b.dataset.tab;
+  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t===b));
+  renderTab();
+};
+$("btnSlaApply").onclick=()=>applySlaPolicy(readSlaTable(),"");
+$("btnSlaReset").onclick=()=>applySlaPolicy(standardSlaPolicy(),"Reset to standard policy. ");
+$("slaZones").onchange=()=>renderSla(readSlaTable());   // preview only; Apply commits
+window.addEventListener("beforeunload",e=>{ if(S.state&&S.state.runs.length){ e.preventDefault(); e.returnValue=""; } });
+</script>
+</body>
+</html>
