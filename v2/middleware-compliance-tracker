@@ -308,7 +308,7 @@
 
 /* ============================ state ============================ */
 // Bump on every release so a user can tell which copy of the file they have open.
-const BUILD="2026-09-17.9";
+const BUILD="2026-09-17.12";
 const S = {
   state:null, stateHandle:null,
   rows:[], headers:[], mapping:{}, sourceName:"", files:[],
@@ -382,12 +382,6 @@ function msg(el,text,kind){ const b=$(el); b.innerHTML = text ? '<div class="'+(
 // The workbook formats the same value with "0.0%", so the two never disagree on rounding.
 function pctText(p){ return p==null ? "—" : Number(p).toFixed(1)+"%"; }
 function complianceClass(p){ return p==null ? "" : p<80 ? "breach" : p<95 ? "due" : "ok"; }
-// Compliance is only ever measured over the checks the export actually contained, so the
-// figure is meaningless without its scope. This travels with it everywhere it is shown.
-function complianceScope(run){
-  const cov=coverage(), seen=(run&&run.hosts)||0;
-  return cov.inventoryCount ? seen+" of "+cov.inventoryCount+" inventory hosts scanned" : seen+" hosts scanned";
-}
 function daysBetween(a,b){ return Math.round((new Date(b+"T00:00:00Z")-new Date(a+"T00:00:00Z"))/86400000); }
 
 /* ============================ parsing ============================ */
@@ -527,7 +521,11 @@ function normStatus(v){
   let s=String(v||"").trim(); if(!s) return "other";
   if(NA.test(s)) return "na";
   if(REVIEW.test(s)) return "review";
-  if(S.statusCodes){ return CODES[s.replace(/\.0+$/,"")] || "other"; }
+  // The raw report's numeric codes are read the same way whatever else the column holds:
+  // 0 is pass, 1 is warning, 2 is failed. Column auto-detection is not required for these.
+  const code=CODES[s.replace(/\.0+$/,"")];
+  if(code) return code;
+  if(S.statusCodes) return "other";
   if(PASS.test(s)) return "pass";
   if(FAIL.test(s)) return "fail";
   if(WARN.test(s)) return "warn";
@@ -746,14 +744,15 @@ function merge(warnReason){
     best.set(k,{ r, host, ruleId, instance, status });
   }
 
+  const hostsFailed=new Set(), hostsWarned=new Set();
   for(const { r, host, ruleId, instance, status } of best.values()){
     // Compliance is measured over the deduplicated checks the tracker can classify:
     // pass, warning and failure. Warnings excluded from this run are not evaluated.
     if(status==="pass") nPass++;
-    else if(status==="fail") nFail++;
+    else if(status==="fail"){ nFail++; hostsFailed.add(lc(host)); }
     if(status==="warn"){
       if(warnMode==="ignore"){ nWarnIgnored++; seenHosts.add(lc(host)); continue; }
-      nWarn++;
+      nWarn++; hostsWarned.add(lc(host));
     }
     seenHosts.add(lc(host));
     const k=keyOf(host,ruleId,instance);
@@ -798,6 +797,17 @@ function merge(warnReason){
   const hostList=[...seenHosts];
   const evaluated = nPass + nWarn + nFail;   // excluded warnings are not evaluated
   const compliancePct = evaluated ? Math.round(nPass/evaluated*1000)/10 : null;
+  // Host-level compliance: of the hosts this export reported, how many are fully compliant.
+  // A host is non-compliant if any of its checks did not pass (warning or failure).
+  const reportedHosts=hostList.length;
+  let hostsNonCompliant=0, hostsWarnOnly=0;
+  for(const h of seenHosts){
+    if(hostsFailed.has(h)) hostsNonCompliant++;
+    else if(hostsWarned.has(h)){ hostsNonCompliant++; hostsWarnOnly++; }
+  }
+  const hostsCompliant=reportedHosts-hostsNonCompliant;
+  const hostCompliancePct = reportedHosts ? Math.round(hostsCompliant/reportedHosts*1000)/10 : null;
+  const hostNonCompliancePct = reportedHosts ? Math.round(hostsNonCompliant/reportedHosts*1000)/10 : null;
   const run={ id:st.runs.length+1, ranAt:new Date().toISOString(), scanDate:runDate, operator,
     source:S.sourceName||"pasted rows", rows:S.rows.length, hosts:hostList.length, hostList,
     sourceFiles:S.files.map(f=>({ name:f.name, rows:f.rows.length })),
@@ -805,6 +815,7 @@ function merge(warnReason){
     unreadable:nSkipped, duplicateRows:nDup, warnings:nWarn, warningsIgnored:nWarnIgnored, warnMode, warnReason,
     notApplicable:nNA, reviewRequired:nReview, unclassified:nOther,
     passed:nPass, failed:nFail, evaluated, compliancePct,
+    reportedHosts, hostsCompliant, hostsNonCompliant, hostsWarnOnly, hostCompliancePct, hostNonCompliancePct,
     codedResults:!!S.statusCodes, slaPolicy:JSON.parse(JSON.stringify(st.slaPolicy)), undo:journal,
     inventorySource: st.inventory ? st.inventory.source : null };
   st.runs.push(run);
@@ -815,6 +826,7 @@ function merge(warnReason){
   S.lastMerge={ nNew,nClosed,nReopened,nStill,nOther,nSkipped,nWarn,nWarnIgnored,nDup,files:S.files.length,
     hosts:hostList.length,isFirstRun,
     nPass,nFail,evaluated,compliancePct,nNA,nReview,
+    reportedHosts,hostsCompliant,hostsNonCompliant,hostsWarnOnly,hostCompliancePct,hostNonCompliancePct,
     notScanned:cov.notScannedNow.length, notInventoried:cov.notInventoried.length };
   return S.lastMerge;
 }
@@ -905,9 +917,11 @@ function renderFigures(){
   const cov=coverage();
   const run=S.state.runs[S.state.runs.length-1];
   const figs=[
-    { n:pctText(run.compliancePct), l:"Compliance, latest run · "+complianceScope(run), cls:complianceClass(run.compliancePct) },
+    { n:pctText(run.compliancePct), l:"Checks compliant, latest run", cls:complianceClass(run.compliancePct) },
     { n: run.evaluated==null ? "—" : run.passed, l:"Checks passed", cls:"" },
     { n: run.evaluated==null ? "—" : run.evaluated, l:"Checks evaluated", cls:"" },
+    { n: run.hostCompliancePct==null ? "—" : pctText(run.hostCompliancePct), l:"Hosts compliant, latest run", cls:complianceClass(run.hostCompliancePct) },
+    { n: run.hostNonCompliancePct==null ? "—" : pctText(run.hostNonCompliancePct), l:"Hosts non-compliant, latest run", cls: run.hostNonCompliancePct==null ? "" : run.hostNonCompliancePct>0 ? "breach" : "ok" },
     { n:open.filter(f=>f.slaStatus==="Breached").length, l:"Past SLA", cls:"breach" },
     { n:open.filter(f=>f.slaStatus==="Due soon").length, l:"Due soon", cls:"due" },
     { n:open.length, l:"Open findings", cls:"" },
@@ -1138,10 +1152,10 @@ function renderRules(body){
 function renderRuns(body){
   const rows=[...S.state.runs].reverse();
   body.innerHTML = rows.length ?
-    '<div class="scroller"><table><thead><tr><th class="nosort">Run</th><th class="nosort">Scan date</th><th class="nosort">Run by</th><th class="nosort">Source file</th><th class="nosort">Inventory</th><th class="nosort">Hosts</th><th class="nosort">Rows</th><th class="nosort">Evaluated</th><th class="nosort">Passed</th><th class="nosort">Compliance</th><th class="nosort">New</th><th class="nosort">Remediated</th><th class="nosort">Reopened</th><th class="nosort">Excluded rows</th></tr></thead><tbody>'+
+    '<div class="scroller"><table><thead><tr><th class="nosort">Run</th><th class="nosort">Scan date</th><th class="nosort">Run by</th><th class="nosort">Source file</th><th class="nosort">Inventory</th><th class="nosort">Hosts</th><th class="nosort">Rows</th><th class="nosort">Evaluated</th><th class="nosort">Passed</th><th class="nosort">Compliance</th><th class="nosort">Host compliance</th><th class="nosort">New</th><th class="nosort">Remediated</th><th class="nosort">Reopened</th><th class="nosort">Excluded rows</th></tr></thead><tbody>'+
     rows.map(r=>'<tr><td>'+r.id+'</td><td>'+esc(r.scanDate)+'</td><td>'+esc(r.operator)+'</td><td class="name">'+esc(r.source)+
       '</td><td class="name">'+esc(r.inventorySource||"none")+'</td><td>'+r.hosts+'</td><td>'+r.rows+
-      '</td><td>'+(r.evaluated==null?"—":r.evaluated)+'</td><td>'+(r.passed==null?"—":r.passed)+'</td><td>'+esc(pctText(r.compliancePct))+'</td><td>'+r.newFindings+
+      '</td><td>'+(r.evaluated==null?"—":r.evaluated)+'</td><td>'+(r.passed==null?"—":r.passed)+'</td><td>'+esc(pctText(r.compliancePct))+'</td><td>'+esc(r.hostCompliancePct==null?"—":pctText(r.hostCompliancePct))+'</td><td>'+r.newFindings+
       '</td><td>'+r.remediated+'</td><td>'+r.reopened+'</td><td>'+((r.notApplicable||0)+(r.reviewRequired||0)+(r.unclassified||0)+(r.unreadable||0))+'</td></tr>').join("")+
     '</tbody></table></div>' : '<div class="empty">No runs recorded yet.</div>';
 }
@@ -1258,20 +1272,25 @@ function checkMapping(){
   const m=S.mapping;
   S.statusCodes=detectCodes(S.rows,m.status);
   const counts={ pass:0, fail:0, warn:0, other:0, na:0, review:0 };
-  for(const r of S.rows) counts[normStatus(r[m.status])]++;
+  let nCodes=0;
+  for(const r of S.rows){
+    if(CODES[String(r[m.status]||"").trim().replace(/\.0+$/,"")]) nCodes++;
+    counts[normStatus(r[m.status])]++;
+  }
   if(counts.pass+counts.fail+counts.warn===0){
     msg("mapMsg","No values in the result column look like a result. Pick a different column.","err");
     $("secRun").hidden=true; $("st4").className="step"; return false;
   }
   $("warnWrap").hidden = counts.warn===0;
   let note="";
-  if(S.statusCodes) note="Numeric results detected — 0 read as pass, 1 as warning, 2 as failed. ";
+  if(nCodes) note=nCodes+" row(s) carry a result code — 0 read as pass, 1 as warning, 2 as failed. ";
+  else if(S.statusCodes) note="Numeric results detected. ";
   if(counts.warn) note+=counts.warn+" warnings in this export; choose below whether they are tracked. ";
   if(counts.na) note+=counts.na+" marked not applicable or not evaluated; these are left out of the compliance count. ";
   if(counts.review) note+=counts.review+" errored or flagged for manual review; these are left out of the compliance count too. ";
   if(counts.other>(counts.pass+counts.fail+counts.warn))
     note+="Most values were not recognised and will be ignored. Check the column choice.";
-  msg("mapMsg", note.trim(), S.statusCodes && counts.other===0 ? "good" : "warn");
+  msg("mapMsg", note.trim(), counts.other===0 ? "good" : "warn");
   $("st4").className="step done"; $("secRun").hidden=false;
   if(m.lastScan && !$("runDate").dataset.touched){
     const dates=S.rows.map(r=>normDate(r[m.lastScan])).filter(Boolean).sort();
@@ -1348,10 +1367,11 @@ function exclCounts(r){
                 : [r.notApplicable||0, r.reviewRequired||0, r.unclassified||0, r.unreadable||0];
 }
 function runRows(){
-  const head=["Run","Ran At (UTC)","Scan Date","Run By","Source Files","Files","Inventory","Rows","Checks Evaluated","Checks Passed","Compliance %","Duplicate Rows","Hosts","New","Still Failing",
+  const head=["Run","Ran At (UTC)","Scan Date","Run By","Source Files","Files","Inventory","Rows","Checks Evaluated","Checks Passed","Compliance %","Compliant Hosts","Non-compliant Hosts","Host Compliance %","Duplicate Rows","Hosts","New","Still Failing",
     "Remediated","Reopened","Warnings","Warnings Excluded","Warning Handling","Not Applicable","Review Required","Unclassified","Malformed Rows","Numeric Results","SLA Policy"];
   const rows=S.state.runs.map(r=>[r.id, { dt:r.ranAt }, { d:r.scanDate }, r.operator, r.source, (r.sourceFiles||[]).length||1, r.inventorySource||"", r.rows,
-    r.evaluated==null?"":r.evaluated, r.passed==null?"":r.passed, r.compliancePct==null?"":{ v:r.compliancePct/100, s:ST.pct1 },
+    r.evaluated==null?"—":r.evaluated, r.passed==null?"—":r.passed, r.compliancePct==null?"—":{ v:r.compliancePct/100, s:ST.pct1 },
+    r.hostsCompliant==null?"—":r.hostsCompliant, r.hostsNonCompliant==null?"—":r.hostsNonCompliant, r.hostCompliancePct==null?"—":{ v:r.hostCompliancePct/100, s:ST.pct1 },
     r.duplicateRows||0, r.hosts,
     r.newFindings, r.stillFailing, r.remediated, r.reopened, r.warnings||0, r.warningsIgnored||0,
     r.warnMode==="ignore"?("Excluded"+(r.warnReason?" — "+r.warnReason:"")):"Tracked as findings", ...exclCounts(r), yn(!!r.codedResults),
@@ -1668,7 +1688,7 @@ function dashboardSheet(){
    ["Inventory",run.inventorySource||"not used"],
    ["Rows read",run.rows+" across "+run.hosts+" hosts"+(run.sourceFiles&&run.sourceFiles.length>1?" from "+run.sourceFiles.length+" files":"")+(run.duplicateRows?", "+run.duplicateRows+" duplicates collapsed":"")+exclNote],
    ["Checks evaluated",run.evaluated==null ? "not recorded for this run" : run.evaluated+" deduplicated checks: "+run.passed+" passed, "+(run.warnings||0)+" warning, "+run.failed+" failed"],
-   ["Compliance",run.compliancePct==null ? "not recorded for this run" : pctText(run.compliancePct)+" of evaluated checks passed ("+complianceScope(run)+")"],
+   ["Compliance",run.compliancePct==null ? "not recorded for this run" : pctText(run.compliancePct)+" of evaluated checks passed ("+run.passed+" of "+run.evaluated+"); hosts: "+pctText(run.hostCompliancePct)+" compliant, "+pctText(run.hostNonCompliancePct)+" non-compliant ("+run.reportedHosts+" reported)"],
    ["Remediation SLA","by severity and network zone, days from first found; policy table below"],
    ["Tracking started",st.trackingStart],
    ["Warnings",run.warnMode==="ignore" ? "excluded from this run"+(run.warningsIgnored?" ("+run.warningsIgnored+" rows)":"")+(run.warnReason?" — reason: "+run.warnReason:"")+(run.warningsIgnored?" — excluded warnings raise the compliance figure":"") : "tracked as findings and aged like failures, counted as not passing"]
@@ -1692,11 +1712,28 @@ function dashboardSheet(){
     ["Remediated, all time",all.filter(f=>f.state!=="open").length],
     ["Checks evaluated this run",run.evaluated==null?"—":run.evaluated],
     ["Checks passed this run",run.passed==null?"—":run.passed],
-    ["Compliance this run",run.compliancePct==null?"—":{ v:run.compliancePct/100, s:ST.pct1 }]
+    ["Compliance this run",run.compliancePct==null?"—":{ v:run.compliancePct/100, s:ST.pct1 }],
+    ["Hosts reported this run",run.reportedHosts==null?"—":run.reportedHosts],
+    ["Hosts compliant",run.hostsCompliant==null?"—":run.hostsCompliant],
+    ["Hosts non-compliant",run.hostsNonCompliant==null?"—":run.hostsNonCompliant],
+    ["Host compliance",run.hostCompliancePct==null?"—":{ v:run.hostCompliancePct/100, s:ST.pct1 }],
+    ["Host non-compliance",run.hostNonCompliancePct==null?"—":{ v:run.hostNonCompliancePct/100, s:ST.pct1 }]
   ]);
   chart(sec1,{ title:"Open findings by SLA status", dir:"col", cats:["Past SLA","Due soon","In SLA"],
     catRef:ref(0,sec1.r0+1,sec1.r0+3), pointColors:[C.red,C.amber,C.green],
     series:[{ name:"Open findings", nameRef:hdr(1,sec1), vals:[nBreach,nDue,nIn], ref:ref(1,sec1.r0+1,sec1.r0+3), color:C.teal }] });
+
+  if(run.reportedHosts!=null){
+    const secH=section("Host compliance",["Measure","Hosts","Percentage"],[
+      ["Reported hosts in this run",run.reportedHosts,""],
+      ["Compliant",run.hostsCompliant,{ v:run.hostCompliancePct/100, s:ST.pct1 }],
+      ["Non-compliant",run.hostsNonCompliant,{ v:run.hostNonCompliancePct/100, s:ST.pct1 }],
+      ["of which warnings only",run.hostsWarnOnly,""]
+    ]);
+    chart(secH,{ title:"Hosts compliant and non-compliant", dir:"col", cats:["Compliant","Non-compliant"],
+      catRef:ref(0,secH.r0+1,secH.r0+2), pointColors:[C.green,C.red],
+      series:[{ name:"Hosts", nameRef:hdr(1,secH), vals:[run.hostsCompliant,run.hostsNonCompliant], ref:ref(1,secH.r0+1,secH.r0+2), color:C.teal }] });
+  }
 
   const bucketNames=["0–7","8–30","31–60","61–90","90+"];
   const bk=bucketNames.map(b=>open.filter(f=>f.bucket===b).length);
@@ -1777,9 +1814,9 @@ function dashboardSheet(){
     "Findings present on the first tracked run are marked baseline and dated from "+st.trackingStart+". Their true age is older than shown.",
     "Hosts absent from an export are not treated as remediated. Their findings remain open and the hosts are reported under coverage.",
     "Each finding is measured against the SLA for its severity and the network zone of its host. A finding is past SLA once its age exceeds that figure, and due soon once it is within a tenth of the figure or seven days, whichever is longer.",
-    "Compliance is the share of evaluated checks that passed: passed ÷ (passed + warning + failure), counted once per host, instance and rule. It covers only the checks present in this run's export, so a run that scanned part of the estate can show high compliance while findings stay open elsewhere; read it with the coverage figures above. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer's direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure.",
+    "Compliance is reported by check and by host. The check figure is the share of evaluated checks that passed: passed ÷ (passed + warning + failure), counted once per host, instance and rule. The host figure is the share of the hosts reported in this run that are fully compliant; a host is non-compliant if any of its checks did not pass, whether a warning or a failure. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer's direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure.",
     "Runs recorded before the compliance figure existed show a dash rather than a reconstructed value.",
-    run.codedResults ? "Results in the source export are numeric: 0 is read as pass, 1 as warning and 2 as failed." : "",
+    "Result values: text such as Pass, Failed and Warning is recognised directly; the numeric codes are read as 0 for pass, 1 for warning and 2 for failed.",
     run.warnMode==="ignore" ? "Warnings were excluded from this run at the preparer's direction"+(run.warningsIgnored?" ("+run.warningsIgnored+" rows)":"")+(run.warnReason?" — reason: "+run.warnReason:"")+". Excluded warnings leave the evaluated count, so they raise the compliance figure." : "Warnings are tracked as findings and aged on the same basis as failures; they are labelled separately throughout and count as not passing.",
     "Corrections (run reversals, removals, inventory reloads) are on the Changes sheet with operator, date and reason. Every mapped export and inventory field is on the Findings sheet."
   ].filter(Boolean);
@@ -1818,6 +1855,11 @@ function finalReport(){
   const newThisRun=open.filter(f=>f.openedInRun===run.id);
   const compTxt=pctText(run.compliancePct);
   const compCls = run.compliancePct==null ? "" : run.compliancePct<80 ? "r" : run.compliancePct<95 ? "o" : "g";
+  const hostCompTxt=run.hostCompliancePct==null ? "—" : pctText(run.hostCompliancePct);
+  const hostCompCls=run.hostCompliancePct==null ? "" : run.hostCompliancePct<80 ? "r" : run.hostCompliancePct<95 ? "o" : "g";
+  const hostNonTxt=run.hostNonCompliancePct==null ? "—" : pctText(run.hostNonCompliancePct);
+  const hostNonCls=run.hostNonCompliancePct==null ? "" : run.hostNonCompliancePct>0 ? "r" : "g";
+  const checkNonPct=run.compliancePct==null ? null : Math.round((100-run.compliancePct)*10)/10;
   const excl=[];
   if(run.notApplicable!=null || run.unclassified!=null || run.reviewRequired!=null){
     if(run.notApplicable) excl.push(run.notApplicable+" not applicable");
@@ -1871,14 +1913,15 @@ function finalReport(){
     (run.evaluated==null
       ? '<div>Compliance: not recorded for this run</div>'
       : '<div>Checks evaluated: '+run.evaluated+' deduplicated checks — '+run.passed+' passed, '+(run.warnings||0)+' warning, '+run.failed+' failed</div>'+
-        '<div>Compliance: '+esc(compTxt)+' of evaluated checks passed</div>'+
-        '<div>Compliance scope: '+esc(complianceScope(run))+' · only checks present in this export are evaluated</div>')+
+        '<div>Compliance: '+esc(compTxt)+' of evaluated checks passed</div>')+
     '<div>Remediation SLA: by severity and network zone, days from first found (policy in basis of preparation)</div>'+
     '<div>Tracking started: '+esc(st.trackingStart)+' · run '+run.id+' of '+st.runs.length+'</div>'+
   '</div>'+
   '<div class="figs">'+
-    '<div class="f"><b class="'+compCls+'">'+esc(compTxt)+'</b><span>Compliance, latest run · '+esc(complianceScope(run))+'</span></div>'+
+    '<div class="f"><b class="'+compCls+'">'+esc(compTxt)+'</b><span>Checks compliant, latest run</span></div>'+
     '<div class="f"><b>'+(run.passed==null?"—":esc(run.passed))+'</b><span>Checks passed</span></div>'+
+    '<div class="f"><b class="'+hostCompCls+'">'+esc(hostCompTxt)+'</b><span>Hosts compliant, latest run</span></div>'+
+    '<div class="f"><b class="'+hostNonCls+'">'+esc(hostNonTxt)+'</b><span>Hosts non-compliant, latest run</span></div>'+
     '<div class="f"><b class="r">'+breach.length+'</b><span>Past SLA</span></div>'+
     '<div class="f"><b class="o">'+open.filter(f=>f.slaStatus==="Due soon").length+'</b><span>Due soon</span></div>'+
     '<div class="f"><b>'+open.filter(f=>f.kind==="Failure").length+'</b><span>Open failures</span></div>'+
@@ -1887,6 +1930,22 @@ function finalReport(){
     '<div class="f"><b class="g">'+closedThisRun.length+'</b><span>Closed this run</span></div>'+
     (cov.pct!==null?'<div class="f"><b class="'+(cov.pct<95?"o":"g")+'">'+cov.pct+'%</b><span>Inventory scanned</span></div>':'')+
   '</div>'+
+  (run.hostCompliancePct==null ? '' :
+    '<h2>Compliance</h2>'+
+    '<h3>Hosts reported in this run</h3>'+
+    t(["Measure","Hosts","Percentage"],[
+      ["Reported hosts in this run", run.reportedHosts, ""],
+      ["Compliant", run.hostsCompliant, pctText(run.hostCompliancePct)],
+      ["Non-compliant", run.hostsNonCompliant, pctText(run.hostNonCompliancePct)],
+      ["of which warnings only", run.hostsWarnOnly, ""],
+      ["of which at least one failure", run.hostsNonCompliant-run.hostsWarnOnly, ""]
+    ])+
+    '<h3>Checks evaluated in this run</h3>'+
+    t(["Measure","Checks","Percentage"],[
+      ["Evaluated", run.evaluated, ""],
+      ["Compliant (passed)", run.passed, pctText(run.compliancePct)],
+      ["Non-compliant (warning or failure)", run.evaluated-run.passed, pctText(checkNonPct)]
+    ]))+
   (hasInv?'<h2>Scan coverage</h2>'+
     t(["Measure","Hosts"],[
       ["Hosts in inventory",cov.inventoryCount],
@@ -1918,12 +1977,12 @@ function finalReport(){
       closedThisRun.map(f=>hostCells(f).concat([f.ruleId,f.ruleName||"",f.firstFound,f.remediatedOn,f.age]))):'')+
   '<h2>Basis of preparation</h2>'+
   '<p>The compliance export carries only the latest scan result. First-found dates are maintained separately by the tracker: a failure is dated from the run in which it first appeared, keeps that date while it persists, and is closed when the rule next passes. A finding that fails again after closure starts a new cycle with a new date.</p>'+
-  (run.codedResults?'<p>Results in the source export are numeric: 0 is read as pass, 1 as warning and 2 as failed.</p>':'')+
+  '<p>Result values are read as follows: text such as Pass, Failed and Warning is recognised directly, and the numeric codes as 0 for pass, 1 for warning and 2 for failed.</p>'+
   '<p>Warnings: '+(run.warnMode==="ignore"
     ? 'excluded from this run at the preparer\u2019s direction'+(run.warningsIgnored?' ('+run.warningsIgnored+' rows)':'')+(run.warnReason?' \u2014 reason recorded: '+esc(run.warnReason):'')+'. Excluded warnings leave the evaluated count, so they raise the compliance figure above what it would be if warnings counted as not passing.'
     : 'tracked as findings and aged on the same basis as failures, shown separately throughout, and counted as not passing in the compliance figure.')+'</p>'+
   '<p>Findings present on the first tracked run are marked baseline and dated from '+esc(st.trackingStart)+'. Their true age is older than shown. Hosts absent from an export are not treated as remediated; their findings remain open and the hosts are reported under coverage.</p>'+
-  '<p>Compliance is the share of evaluated checks that passed: passed \u00f7 (passed + warning + failure), counted once per host, instance and rule with duplicate rows collapsed to the worst result. It is measured only over the checks present in this run\u2019s export: hosts the export did not cover contribute neither a pass nor a failure, so a run covering part of the estate can show high compliance while findings stay open elsewhere. Read it together with the scan coverage above. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer\u2019s direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure. A run recorded before this figure existed shows a dash; no value has been reconstructed.</p>'+
+  '<p>Compliance is reported two ways for the run: by check and by host. The check figure is the share of evaluated checks that passed: passed \u00f7 (passed + warning + failure), counted once per host, instance and rule with duplicate rows collapsed to the worst result. The host figure is the share of the hosts the export reported that are fully compliant \u2014 a host is non-compliant if any of its checks did not pass, whether that was a warning or a failure. Warnings count as not passing. Checks marked not applicable or not evaluated, checks that errored or were flagged for manual review, rows whose result could not be classified, and warnings excluded from a run at the preparer\u2019s direction, all sit outside the denominator and are disclosed above; none of them is counted as a failure. A run recorded before these figures existed shows a dash; no value has been reconstructed.</p>'+
   '<h3>Remediation SLA policy in force, days from first found</h3>'+
   t(["Severity"].concat(st.slaPolicy.zones).concat(["Other zones or not inventoried"]),
     SLA_BANDS.map(([band,label])=>[label].concat(st.slaPolicy.zones.map(z=>st.slaPolicy.rows[band][z])).concat([st.slaPolicy.rows[band].default])))+
@@ -2105,6 +2164,7 @@ $("btnMerge").onclick=()=>{
   const r=merge(warnReason);
   let text="Run recorded: "+r.nNew+" new, "+r.nStill+" still failing, "+r.nClosed+" remediated, "+r.nReopened+" reopened, across "+r.hosts+" hosts.";
   text+=" Compliance: "+(r.compliancePct==null?"not measured":pctText(r.compliancePct)+" of "+r.evaluated+" evaluated checks passed ("+r.nPass+" passed, "+r.nFail+" failed, "+r.nWarn+" warning)")+".";
+  if(r.hostCompliancePct!=null) text+=" Hosts: "+r.reportedHosts+" reported — "+r.hostsCompliant+" compliant ("+pctText(r.hostCompliancePct)+"), "+r.hostsNonCompliant+" non-compliant ("+pctText(r.hostNonCompliancePct)+").";
   if(r.nWarn) text+=" Warnings count as not passing.";
   if(r.nWarnIgnored) text+=" "+r.nWarnIgnored+" warning(s) excluded at your direction are outside the evaluated count.";
   if(warnReason) text+=" Reason recorded: "+warnReason+".";
