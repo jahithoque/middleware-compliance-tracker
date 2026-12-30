@@ -210,8 +210,9 @@
     <span class="hint" id="h2">Defines the population and carries owner and application detail</span></div>
   <div class="sbody">
     <div class="drop" id="invDrop">Drop the inventory report here, or click to choose a file</div>
-    <input type="file" id="invInput" accept=".csv,.tsv,.txt,.xlsx,.xlsm" hidden>
+    <input type="file" id="invInput" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.xml" hidden>
     <div id="invMapWrap" hidden style="margin-top:16px">
+      <div class="note" id="invMapInfo" style="margin:0 0 12px"></div>
       <div class="maps" id="invMaps"></div>
       <div class="row" style="margin-top:12px">
         <button class="ghost" id="btnInvApply">Use this inventory</button>
@@ -232,7 +233,7 @@
     <span class="hint">CSV, Excel, or text pasted from the screen</span></div>
   <div class="sbody">
     <div class="drop" id="drop">Drop the raw export files here, or click to choose them. Where the export came out in batches, load every batch for the same scan; they are combined into one run.</div>
-    <input type="file" id="fileInput" accept=".csv,.tsv,.txt,.xlsx,.xlsm" multiple hidden>
+    <input type="file" id="fileInput" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.xml" multiple hidden>
     <div id="fileList" hidden></div>
     <div class="row" style="margin-top:12px">
       <button class="quiet" id="btnPasteToggle">Paste instead</button>
@@ -250,6 +251,7 @@
   <div class="shead"><span class="step" id="st4">4</span><h2>Columns</h2>
     <span class="hint" id="h4">Matched automatically — change anything that looks wrong</span></div>
   <div class="sbody">
+    <div class="note" id="mapInfo" style="margin:0 0 12px"><div id="mapHeaderInfo"></div><div id="mapDist"></div></div>
     <div class="maps" id="maps"></div>
     <div id="mapMsg"></div>
   </div>
@@ -308,11 +310,11 @@
 
 /* ============================ state ============================ */
 // Bump on every release so a user can tell which copy of the file they have open.
-const BUILD="2026-09-17.14";
+const BUILD="2026-09-17.16";
 const S = {
   state:null, stateHandle:null,
-  rows:[], headers:[], mapping:{}, sourceName:"", files:[],
-  invGrid:null, invHeaders:[], invMapping:{}, invSource:"",
+  rows:[], headers:[], headerRow:1, mapping:{}, sourceName:"", files:[],
+  invGrid:null, invHeaders:[], invHeaderRow:1, invMapping:{}, invSource:"",
   lastMerge:null, tab:"findings", statusCodes:false, warnMode:"finding",
   sort:{ key:"age", dir:-1 },
   filter:{ text:"", status:"open", sla:"all", run:"all" },
@@ -385,13 +387,55 @@ function complianceClass(p){ return p==null ? "" : p<80 ? "breach" : p<95 ? "due
 function daysBetween(a,b){ return Math.round((new Date(b+"T00:00:00Z")-new Date(a+"T00:00:00Z"))/86400000); }
 
 /* ============================ parsing ============================ */
+// Decode text bytes using the BOM when present, then UTF-8, then Windows-1252.
+// Exports saved from Excel on Windows are often UTF-16 or CP1252; reading them as
+// plain UTF-8 turns every value into noise.
+function decodeTextBytes(bytes){
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if(u8.length>=3 && u8[0]===0xEF && u8[1]===0xBB && u8[2]===0xBF)
+    return new TextDecoder("utf-8").decode(u8.subarray(3));
+  if(u8.length>=2 && u8[0]===0xFF && u8[1]===0xFE)
+    return new TextDecoder("utf-16le").decode(u8.subarray(2));
+  if(u8.length>=2 && u8[0]===0xFE && u8[1]===0xFF)
+    return new TextDecoder("utf-16be").decode(u8.subarray(2));
+  try{ return new TextDecoder("utf-8",{fatal:true}).decode(u8); }
+  catch(e){
+    try{ return new TextDecoder("windows-1252").decode(u8); }
+    catch(e2){ return new TextDecoder().decode(u8); }
+  }
+}
+function sepCount(line, sep){
+  let n=0, q=false;
+  for(let i=0;i<line.length;i++){
+    const ch=line[i];
+    if(ch==='"'){
+      if(q && line[i+1]==='"'){ i++; continue; }
+      q=!q; continue;
+    }
+    if(!q && ch===sep) n++;
+  }
+  return n;
+}
+// Score each candidate delimiter across up to 80 non-empty lines and pick the one with
+// the most consistent positive separator count. This ignores preamble lines and tolerates
+// separators that appear inside quoted values.
 function sniffDelimiter(text){
-  const line = text.split(/\r?\n/).find(l=>l.trim().length) || "";
-  let best=",", n=-1;
-  for(const c of ["\t",",",";","|"]){ const k=line.split(c).length; if(k>n){n=k;best=c;} }
-  return best;
+  const lines=String(text||"").replace(/^\uFEFF/,"").split(/\r\n|\n|\r/).filter(l=>l.trim().length).slice(0,80);
+  if(!lines.length) return ",";
+  let best=",", bestFreq=0, bestMode=0;
+  for(const c of ["\t",",",";","|"]){
+    const freq={}; let mode=0, modeN=0;
+    for(const line of lines){
+      const k=sepCount(line,c); if(k<=0) continue;
+      freq[k]=(freq[k]||0)+1;
+      if(freq[k]>modeN || (freq[k]===modeN && k>mode)){ modeN=freq[k]; mode=k; }
+    }
+    if(modeN>bestFreq || (modeN===bestFreq && mode>bestMode)){ bestFreq=modeN; bestMode=mode; best=c; }
+  }
+  return bestMode>0 ? best : ",";
 }
 function parseDelimited(text,delim){
+  text=String(text==null?"":text).replace(/^\uFEFF/,"");
   const d = delim || sniffDelimiter(text);
   const rows=[]; let row=[], field="", q=false, i=0;
   while(i<text.length){
@@ -400,30 +444,76 @@ function parseDelimited(text,delim){
       if(ch==='"'){ if(text[i+1]==='"'){ field+='"'; i+=2; continue; } q=false; i++; continue; }
       field+=ch; i++; continue;
     }
-    if(ch==='"'){ q=true; i++; continue; }
+    if(ch==='"' && field===""){ q=true; i++; continue; }
     if(ch===d){ row.push(field); field=""; i++; continue; }
-    if(ch==="\n"){ row.push(field); rows.push(row); row=[]; field=""; i++; continue; }
-    if(ch==="\r"){ i++; continue; }
+    if(ch==="\r" || ch==="\n"){
+      if(ch==="\r" && text[i+1]==="\n") i++;
+      row.push(field); rows.push(row); row=[]; field=""; i++; continue;
+    }
     field+=ch; i++;
   }
   if(field.length||row.length){ row.push(field); rows.push(row); }
   return rows.filter(r=>r.some(c=>String(c).trim().length));
 }
-function rowsToObjects(grid){
-  if(!grid.length) return { headers:[], rows:[] };
-  let hIdx=0;
-  for(let i=0;i<Math.min(grid.length,12);i++){
-    const filled = grid[i].filter(c=>String(c).trim().length).length;
-    if(filled >= Math.max(2, Math.floor(grid[i].length*0.6))){ hIdx=i; break; }
+let _allFieldHints=null;
+function normHeaderText(s){
+  return String(s==null?"":s).toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+}
+function allFieldHints(){
+  if(_allFieldHints) return _allFieldHints;
+  const set=new Set();
+  for(const f of FIELDS.concat(INV_FIELDS)) for(const h of f.hints){
+    const n=normHeaderText(h);
+    if(!n) continue;
+    set.add(n); set.add(n.replace(/ /g,""));
   }
-  const raw = grid[hIdx].map((h,i)=> String(h).trim() || ("Column "+(i+1)));
+  return _allFieldHints=set;
+}
+function headerRowScore(row){
+  const cells=row.map(c=>String(c==null?"":c).trim());
+  const nonEmpty=cells.filter(c=>c.length);
+  if(nonEmpty.length<2) return -Infinity;
+  let score=0; const hints=allFieldHints();
+  for(const c of cells){
+    if(!c.length){ score-=0.25; continue; }
+    const n=normHeaderText(c);
+    if(/^[-+]?\d+(?:[.,]\d+)?$/.test(c) || /^\d{1,4}[\/\-]\d{1,2}[\/\-]\d{1,4}$/.test(c) || /^\d{4}-\d{2}-\d{2}/.test(c)){
+      score-=2; continue;
+    }
+    if(c.length>60) score-=1.5;
+    if(n && (hints.has(n) || hints.has(n.replace(/ /g,"")))) score+=4;
+    else if(c.length<=40) score+=0.5;
+  }
+  return score;
+}
+function rowsToObjects(grid){
+  if(!grid || !grid.length) return { headers:[], rows:[], headerRow:1 };
+  let hIdx=-1, best=-Infinity;
+  const scan=Math.min(grid.length,40);
+  for(let i=0;i<scan;i++){
+    const filled=grid[i].filter(c=>String(c).trim().length).length;
+    if(filled<2) continue;
+    const sc=headerRowScore(grid[i]);
+    if(sc>best){ best=sc; hIdx=i; }
+  }
+  if(hIdx<0){
+    // Fallback for narrow or unusual grids: the old first-dense-row rule.
+    hIdx=0;
+    for(let i=0;i<Math.min(grid.length,12);i++){
+      const filled = grid[i].filter(c=>String(c).trim().length).length;
+      if(filled >= Math.max(2, Math.floor(grid[i].length*0.6))){ hIdx=i; break; }
+    }
+  }
+  const headCells=grid[hIdx].map(h=>String(h==null?"":h).trim());
+  while(headCells.length && !headCells[headCells.length-1]) headCells.pop();
+  const raw = headCells.map((h,i)=> h || ("Column "+(i+1)));
   const seen={}; const headers = raw.map(h=>{ if(seen[h]==null){seen[h]=1;return h;} seen[h]++; return h+" ("+seen[h]+")"; });
   const rows=[];
   for(let i=hIdx+1;i<grid.length;i++){
     const o={}; headers.forEach((h,j)=> o[h] = String(grid[i][j]==null?"":grid[i][j]).trim());
     if(Object.values(o).some(v=>v.length)) rows.push(o);
   }
-  return { headers, rows };
+  return { headers, rows, headerRow:hIdx+1 };
 }
 
 /* ============================ xlsx ============================ */
@@ -438,19 +528,23 @@ async function unzip(buf){
   for(let i=u8.length-22;i>=Math.max(0,u8.length-66000);i--){ if(dv.getUint32(i,true)===0x06054b50){ eocd=i; break; } }
   if(eocd<0) throw new Error("Not a valid Excel file.");
   const count=dv.getUint16(eocd+10,true); let off=dv.getUint32(eocd+16,true);
-  const entries={}, dec=new TextDecoder();
+  const entries={}, lower={}, dec=new TextDecoder();
   for(let n=0;n<count;n++){
     if(dv.getUint32(off,true)!==0x02014b50) break;
     const method=dv.getUint16(off+10,true), csize=dv.getUint32(off+20,true);
     const nameLen=dv.getUint16(off+28,true), extraLen=dv.getUint16(off+30,true), cmtLen=dv.getUint16(off+32,true);
     const lho=dv.getUint32(off+42,true);
-    entries[dec.decode(u8.subarray(off+46,off+46+nameLen))]={method,csize,lho};
+    const nm=dec.decode(u8.subarray(off+46,off+46+nameLen));
+    entries[nm]={method,csize,lho};
+    lower[nm.toLowerCase()]=nm;
     off += 46+nameLen+extraLen+cmtLen;
   }
   return {
     names:Object.keys(entries),
+    has(name){ return !!entries[name] || !!lower[String(name).toLowerCase()]; },
     async read(name){
-      const e=entries[name]; if(!e) return null;
+      const key=entries[name] ? name : lower[String(name).toLowerCase()];
+      const e=key!=null ? entries[key] : null; if(!e) return null;
       const ln=dv.getUint16(e.lho+26,true), le=dv.getUint16(e.lho+28,true);
       const start=e.lho+30+ln+le, data=u8.subarray(start,start+e.csize);
       return new TextDecoder().decode(e.method===0 ? data : await inflateRaw(data));
@@ -465,25 +559,44 @@ function excelSerialToISO(n){
   const d=new Date(Math.round((n-25569)*86400000));
   return isNaN(d) ? "" : d.toISOString().slice(0,10);
 }
-async function readXlsx(buf){
-  const zip=await unzip(buf); const shared=[];
-  const ssXml=await zip.read("xl/sharedStrings.xml");
-  if(ssXml){
-    const doc=new DOMParser().parseFromString(ssXml,"application/xml");
-    for(const si of doc.getElementsByTagName("si")){
-      let t=""; for(const node of si.getElementsByTagName("t")) t+=node.textContent;
-      shared.push(t);
-    }
+// A workbook's worksheets are resolved through xl/workbook.xml and its relationships,
+// so a data sheet is not missed just because it is not the first tab or not named
+// sheet1. Every candidate is scored and the sheet that actually looks like an export
+// (a header row matching known fields, then the most data rows) is used.
+function normZipPath(p, base){
+  p=String(p||"").replace(/\\/g,"/");
+  const parts = p.charAt(0)==="/" ? [] : String(base||"").split("/").filter(Boolean);
+  for(const seg of p.split("/")){
+    if(!seg || seg===".") continue;
+    if(seg==="..") parts.pop(); else parts.push(seg);
   }
-  const sheetPath = zip.names.find(n=>/^xl\/worksheets\/sheet1\.xml$/.test(n))
-                 || zip.names.find(n=>/^xl\/worksheets\/.*\.xml$/.test(n));
-  if(!sheetPath) throw new Error("No worksheet found in the file.");
-  const doc=new DOMParser().parseFromString(await zip.read(sheetPath),"application/xml");
-  const grid=[];
+  return parts.join("/");
+}
+function gridScore(grid){
+  let head=-Infinity;
+  for(let i=0;i<Math.min(grid.length,40);i++){
+    const filled=grid[i].filter(c=>String(c==null?"":c).trim().length).length;
+    if(filled<2) continue;
+    const sc=headerRowScore(grid[i]);
+    if(sc>head) head=sc;
+  }
+  const dataRows=grid.filter(r=>r.filter(c=>String(c==null?"":c).trim().length).length>=2).length;
+  return (isFinite(head) ? head*1e6 : -1e12) + Math.min(dataRows,999999);
+}
+function parseSheetXml(xml, shared){
+  const doc=new DOMParser().parseFromString(xml,"application/xml");
+  const grid=[]; let lastRow=-1;
   for(const r of doc.getElementsByTagName("row")){
-    const arr=[];
+    const rNum=parseInt(r.getAttribute("r")||"",10);
+    const rowIdx = rNum>0 ? rNum-1 : lastRow+1;
+    lastRow=rowIdx;
+    const arr=[]; let lastCol=-1;
     for(const c of r.getElementsByTagName("c")){
-      const idx=colToIndex(c.getAttribute("r")), t=c.getAttribute("t");
+      const ref=c.getAttribute("r");
+      // Some writers omit the cell reference; cells then follow in column order.
+      const idx = ref ? colToIndex(ref) : lastCol+1;
+      lastCol=idx;
+      const t=c.getAttribute("t");
       let v="";
       if(t==="inlineStr"){ for(const node of c.getElementsByTagName("t")) v+=node.textContent; }
       else{
@@ -492,16 +605,133 @@ async function readXlsx(buf){
         else if(t==="b") v = raw==="1"?"TRUE":"FALSE";
         else v=raw;
       }
-      arr[idx]=v;
+      arr[idx<0?0:idx]=v;
     }
     for(let i=0;i<arr.length;i++) if(arr[i]==null) arr[i]="";
-    grid.push(arr);
+    grid[rowIdx<0?0:rowIdx]=arr;
   }
+  for(let i=0;i<grid.length;i++) if(!grid[i]) grid[i]=[];
+  return grid;
+}
+async function readXlsx(buf){
+  const zip=await unzip(buf); const shared=[];
+  const ssPath = zip.has("xl/sharedStrings.xml") ? "xl/sharedStrings.xml"
+               : zip.names.find(n=>/(^|\/)sharedStrings\.xml$/i.test(n));
+  const ssXml = ssPath ? await zip.read(ssPath) : null;
+  if(ssXml){
+    const doc=new DOMParser().parseFromString(ssXml,"application/xml");
+    for(const si of doc.getElementsByTagName("si")){
+      let t=""; for(const node of si.getElementsByTagName("t")) t+=node.textContent;
+      shared.push(t);
+    }
+  }
+  const sheetPaths=[];
+  try{
+    const wbPath = zip.has("xl/workbook.xml") ? "xl/workbook.xml"
+                 : zip.names.find(n=>/(^|\/)workbook\.xml$/i.test(n));
+    if(wbPath){
+      const base = wbPath.indexOf("/")>=0 ? wbPath.slice(0,wbPath.lastIndexOf("/")) : "";
+      const relPath = (base?base+"/":"")+"_rels/"+(wbPath.slice(wbPath.lastIndexOf("/")+1))+".rels";
+      if(zip.has(relPath)){
+        const wbDoc=new DOMParser().parseFromString(await zip.read(wbPath),"application/xml");
+        const relDoc=new DOMParser().parseFromString(await zip.read(relPath),"application/xml");
+        const targets={};
+        for(const rel of relDoc.getElementsByTagName("Relationship")){
+          const id=rel.getAttribute("Id"), target=rel.getAttribute("Target"), type=rel.getAttribute("Type")||"";
+          if(!id||!target) continue;
+          if(/worksheet/i.test(type) || /worksheets\//i.test(target)) targets[id]=normZipPath(target,base);
+        }
+        for(const sh of wbDoc.getElementsByTagName("sheet")){
+          const rid = sh.getAttribute("r:id")
+            || sh.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships","id");
+          if(rid && targets[rid] && zip.has(targets[rid])) sheetPaths.push(targets[rid]);
+        }
+      }
+    }
+  }catch(e){ /* fall through to worksheet scan */ }
+  if(!sheetPaths.length){
+    sheetPaths.push(...zip.names.filter(n=>/(^|\/)worksheets\/[^\/]+\.xml$/i.test(n)));
+    sheetPaths.sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  }
+  if(!sheetPaths.length) throw new Error("No worksheet found in the file.");
+  let bestGrid=null, bestScore=-Infinity;
+  for(const p of sheetPaths){
+    let grid;
+    try{ grid=parseSheetXml(await zip.read(p), shared); }catch(e){ continue; }
+    if(!grid.length) continue;
+    const sc=gridScore(grid);
+    if(sc>bestScore){ bestScore=sc; bestGrid=grid; }
+  }
+  if(!bestGrid) throw new Error("No worksheet data found in the file.");
+  return bestGrid;
+}
+function htmlTablesToGrid(text){
+  if(typeof DOMParser==="undefined") throw new Error("this file is an HTML table, which cannot be read here.");
+  const doc=new DOMParser().parseFromString(text,"text/html");
+  const grids=[];
+  for(const table of doc.getElementsByTagName("table")){
+    const grid=[], carry=[];
+    for(const tr of table.rows){
+      const row=[]; let ci=0;
+      for(const cell of tr.cells){
+        while(carry[ci]>0){ row[ci]=""; carry[ci]--; ci++; }
+        const cs=Math.max(1,parseInt(cell.getAttribute("colspan")||"1",10)||1);
+        const rs=Math.max(1,parseInt(cell.getAttribute("rowspan")||"1",10)||1);
+        const v=String(cell.textContent||"").replace(/[\u00A0]/g," ").trim();
+        for(let k=0;k<cs;k++){
+          row[ci+k] = k===0 ? v : "";
+          if(rs>1) carry[ci+k]=Math.max(carry[ci+k]||0,rs-1);
+        }
+        ci+=cs;
+      }
+      if(row.some(v=>String(v).trim().length)) grid.push(row);
+    }
+    if(grid.length) grids.push(grid);
+  }
+  if(!grids.length) throw new Error("the file looks like HTML but has no table in it.");
+  let best=grids[0], bestScore=-Infinity;
+  for(const g of grids){ const sc=gridScore(g); if(sc>bestScore){ bestScore=sc; best=g; } }
+  return best;
+}
+function spreadSheetMlToGrid(text){
+  if(typeof DOMParser==="undefined") throw new Error("this file is an XML spreadsheet, which cannot be read here.");
+  const doc=new DOMParser().parseFromString(text,"application/xml");
+  const grid=[]; let lastRow=-1;
+  for(const row of doc.getElementsByTagName("Row")){
+    const rIdx=parseInt((row.getAttribute("ss:Index")||row.getAttribute("Index"))||"",10);
+    const ri=rIdx>0 ? rIdx-1 : lastRow+1; lastRow=ri;
+    const arr=[]; let ci=0;
+    for(const cell of row.getElementsByTagName("Cell")){
+      const cIdx=parseInt((cell.getAttribute("ss:Index")||cell.getAttribute("Index"))||"",10);
+      if(cIdx>0) ci=cIdx-1;
+      let v=""; for(const d of cell.getElementsByTagName("Data")) v+=d.textContent;
+      arr[ci]=v; ci++;
+    }
+    for(let i=0;i<arr.length;i++) if(arr[i]==null) arr[i]="";
+    grid[ri<0?0:ri]=arr;
+  }
+  for(let i=0;i<grid.length;i++) if(!grid[i]) grid[i]=[];
   return grid;
 }
 async function readAnyFile(file){
-  if(/\.xlsx?$|\.xlsm$/i.test(file.name)) return await readXlsx(await file.arrayBuffer());
-  return parseDelimited(await file.text());
+  const buf=await file.arrayBuffer();
+  const u8=new Uint8Array(buf);
+  // XLSX/XLSM are ZIP archives. Check the bytes, not the extension: exports are often
+  // named .xls while actually being xlsx, HTML tables or tab-separated text.
+  if(u8.length>=4 && u8[0]===0x50 && u8[1]===0x4B &&
+     (u8[2]===0x03||u8[2]===0x05||u8[2]===0x07) && (u8[3]===0x04||u8[3]===0x06||u8[3]===0x08))
+    return await readXlsx(buf);
+  // OLE2 compound document: a true legacy binary .xls.
+  const ole=[0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1];
+  if(u8.length>=8 && ole.every((b,i)=>u8[i]===b))
+    throw new Error("this is a legacy .xls workbook. Open it in Excel and save it as .xlsx or CSV, then load that copy.");
+  const text=decodeTextBytes(u8);
+  const head=text.replace(/^\uFEFF/,"").trimStart();
+  if(/<Workbook[\s>]/i.test(head.slice(0,5000)) && /<Worksheet[\s>]/i.test(head.slice(0,50000)))
+    return spreadSheetMlToGrid(text);
+  if(/^<(!doctype\s+html|html)\b/i.test(head) || /<table[\s>]/i.test(head.slice(0,20000)))
+    return htmlTablesToGrid(text);
+  return parseDelimited(text);
 }
 
 /* ============================ normalisation ============================ */
@@ -1298,6 +1528,16 @@ function renderAll(){
 
 /* ============================ mapping UI ============================ */
 function renderMaps(){
+  const rowsList=S.files.map(f=>f.headerRow).filter(Boolean);
+  const firstRow=rowsList.length?rowsList[0]:S.headerRow;
+  const sameRow=rowsList.every(r=>r===firstRow);
+  $("mapHeaderInfo").textContent = S.headerRow>1
+    ? "Header read from row "+S.headerRow+" of "+(S.files.length===1?S.files[0].name:"the first file")+"; rows above it were skipped as preamble."
+    : "Header read from the first row.";
+  $("mapHeaderInfo").textContent += S.files.length>1
+    ? (sameRow ? " All "+S.files.length+" files have their header on row "+firstRow+"."
+               : " Header rows differ across files ("+S.files.map(f=>f.name+": row "+f.headerRow).join(", ")+"); each was read from its own header.")
+    : "";
   $("maps").innerHTML=FIELDS.map(f=>{
     const sel=S.mapping[f.key]||"";
     const sample=sel?(S.rows.slice(0,4).map(r=>r[sel]).filter(Boolean)[0]||""):"";
@@ -1312,7 +1552,11 @@ function renderMaps(){
   checkMapping();
 }
 function renderInvMaps(){
-  const { rows }=rowsToObjects(S.invGrid);
+  const { rows, headerRow }=rowsToObjects(S.invGrid);
+  S.invHeaderRow=headerRow||1;
+  $("invMapInfo").textContent = S.invHeaderRow>1
+    ? "Header read from row "+S.invHeaderRow+" of "+S.invSource+"; rows above it were skipped as preamble."
+    : "Header read from row 1 of "+S.invSource+".";
   $("invMaps").innerHTML=INV_FIELDS.map(f=>{
     const sel=S.invMapping[f.key]||"";
     const sample=sel?(rows.slice(0,4).map(r=>r[sel]).filter(Boolean)[0]||""):"";
@@ -1326,6 +1570,7 @@ function renderInvMaps(){
 function checkMapping(){
   const missing=FIELDS.filter(f=>f.required&&!S.mapping[f.key]).map(f=>f.label);
   if(missing.length){
+    $("mapDist").textContent="";
     msg("mapMsg","Choose a column for: "+missing.join(", ")+".","err");
     $("secRun").hidden=true; $("st4").className="step"; return false;
   }
@@ -1338,9 +1583,31 @@ function checkMapping(){
     counts[normStatus(r[m.status])]++;
   }
   if(counts.pass+counts.fail+counts.warn===0){
+    $("mapDist").textContent="";
     msg("mapMsg","No values in the result column look like a result. Pick a different column.","err");
     $("secRun").hidden=true; $("st4").className="step"; return false;
   }
+  // Result distribution and compliance preview, straight from the raw rows before
+  // batches are merged; duplicates are collapsed and worst result kept at run load.
+  const evaluated=counts.pass+counts.warn+counts.fail;
+  const pct=Math.round(counts.pass/evaluated*1000)/10;
+  const pctText=p=>p.toFixed(1).replace(/\.0$/,"")+"%";
+  const wm=($("warnMode").value)||S.warnMode||"finding";
+  let dist="In the result column: "+counts.pass+" passed, "+counts.warn+" warning, "+counts.fail+" failed";
+  if(nCodes) dist+=" (raw codes: 0×"+counts.pass+", 1×"+counts.warn+", 2×"+counts.fail+")";
+  if(counts.na) dist+=", "+counts.na+" not applicable";
+  if(counts.review) dist+=", "+counts.review+" review or error";
+  if(counts.other) dist+=", "+counts.other+" unrecognised";
+  dist+=". Compliance preview: "+pctText(pct)+" — "+counts.pass+" of "+evaluated+" evaluated checks passed";
+  if(counts.warn){
+    dist+="; "+counts.warn+" warnings counted as not passing";
+    if(wm==="ignore"){
+      const ev2=counts.pass+counts.fail;
+      dist+=" (excluding warnings leaves "+counts.pass+" of "+ev2+" passing, "+(ev2?pctText(Math.round(counts.pass/ev2*1000)/10):"0%")+")";
+    }
+  }
+  dist+=". Preview on raw rows; duplicates collapse when the run is recorded.";
+  $("mapDist").textContent=dist;
   $("warnWrap").hidden = counts.warn===0;
   let note="";
   if(nCodes) note=nCodes+" row(s) carry a result code — 0 read as pass, 1 as warning, 2 as failed. ";
@@ -2155,7 +2422,7 @@ wireDrop("drop","fileInput",async (first,files)=>{
 // Adds one export to the run being assembled. Batches must share the same columns.
 // Returns a message if the file was refused, otherwise nothing.
 function acceptGrid(grid,label){
-  const { headers, rows }=rowsToObjects(grid);
+  const { headers, rows, headerRow }=rowsToObjects(grid);
   if(!rows.length) return label+": no data rows found.";
   if(S.files.length){
     const have=new Set(S.headers), same=headers.length===have.size && headers.every(h=>have.has(h));
@@ -2164,7 +2431,8 @@ function acceptGrid(grid,label){
   }else{
     S.headers=headers; S.mapping=autoMap(headers,FIELDS);
   }
-  S.files.push({ name:label, rows });
+  S.files.push({ name:label, rows, headerRow:headerRow||1 });
+  S.headerRow=S.files[0].headerRow;
   S.rows=S.files.flatMap(f=>f.rows);
   S.sourceName=S.files.map(f=>f.name).join(" + ");
   renderFileList();
@@ -2180,22 +2448,23 @@ function renderFileList(){
   const hosts=new Set();
   if(S.mapping.host) S.rows.forEach(r=>{ const h=lc(r[S.mapping.host]); if(h) hosts.add(h); });
   box.className="filelist";
-  box.innerHTML='<table><thead><tr><th class="nosort">Loaded for this run</th><th class="nosort">Rows</th><th class="nosort"></th></tr></thead><tbody>'+
-    S.files.map((f,i)=>'<tr><td>'+esc(f.name)+'</td><td>'+f.rows.length+'</td><td><button class="quiet" data-i="'+i+'">Remove</button></td></tr>').join("")+
-    '<tr><td style="color:var(--ink-soft)">'+S.files.length+' file'+(S.files.length===1?'':'s')+(hosts.size?', '+hosts.size+' distinct hosts':'')+'</td><td style="font-weight:600">'+S.rows.length+'</td><td></td></tr>'+
+  box.innerHTML='<table><thead><tr><th class="nosort">Loaded for this run</th><th class="nosort">Header row</th><th class="nosort">Rows</th><th class="nosort"></th></tr></thead><tbody>'+
+    S.files.map((f,i)=>'<tr><td>'+esc(f.name)+'</td><td class="num">'+(f.headerRow||1)+'</td><td class="num">'+f.rows.length+'</td><td><button class="quiet" data-i="'+i+'">Remove</button></td></tr>').join("")+
+    '<tr><td style="color:var(--ink-soft)">'+S.files.length+' file'+(S.files.length===1?'':'s')+(hosts.size?', '+hosts.size+' distinct hosts':'')+'</td><td></td><td class="num" style="font-weight:600">'+S.rows.length+'</td><td></td></tr>'+
     '</tbody></table>';
   box.querySelectorAll("button[data-i]").forEach(b=>b.onclick=()=>removeFile(+b.dataset.i));
 }
 function removeFile(i){
   S.files.splice(i,1);
   if(!S.files.length){ clearFiles(); return; }
+  S.headerRow=S.files[0].headerRow||1;
   S.rows=S.files.flatMap(f=>f.rows); S.sourceName=S.files.map(f=>f.name).join(" + ");
   renderFileList();
   $("h4").textContent=S.rows.length+" rows, "+S.headers.length+" columns, from "+(S.files.length===1?S.files[0].name:S.files.length+" files");
-  checkMapping();
+  renderMaps();
 }
 function clearFiles(){
-  S.files=[]; S.rows=[]; S.headers=[]; S.mapping={}; S.sourceName="";
+  S.files=[]; S.rows=[]; S.headers=[]; S.mapping={}; S.sourceName=""; S.headerRow=1;
   renderFileList(); msg("importMsg","");
   $("st3").className="step"; $("h4").textContent="";
   $("secMap").hidden=true; $("secRun").hidden=true; $("st4").className="step";
@@ -2263,6 +2532,7 @@ $("btnSaveState").onclick=async()=>{
   }
   download("compliance-tracking.json",text,"application/json");
 };
+$("warnMode").onchange=()=>{ S.warnMode=$("warnMode").value||"finding"; if(S.files.length) checkMapping(); };
 $("btnReport").onclick=finalReport;
 $("btnXlsx").onclick=buildWorkbook;
 $("btnCsvFindings").onclick=()=>download("findings-"+todayISO()+".csv",csv(flatRows(findingRows())),"text/csv");
