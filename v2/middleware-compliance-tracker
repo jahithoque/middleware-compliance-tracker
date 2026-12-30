@@ -310,7 +310,7 @@
 
 /* ============================ state ============================ */
 // Bump on every release so a user can tell which copy of the file they have open.
-const BUILD="2026-09-17.16";
+const BUILD="2026-09-17.18";
 const S = {
   state:null, stateHandle:null,
   rows:[], headers:[], headerRow:1, mapping:{}, sourceName:"", files:[],
@@ -1020,10 +1020,12 @@ function merge(warnReason){
   // batch of an export; the worst result wins, since a check that failed anywhere failed.
   const rank={ fail:3, warn:2, pass:1 };
   const best=new Map();
+  let nCoded=0;
   for(const r of S.rows){
     const host=String(r[m.host]||"").trim();
     const ruleId=String(r[m.ruleId]||"").trim();
     const instance=m.instance?String(r[m.instance]||"").trim():"";
+    if(CODES[String(r[m.status]||"").trim().replace(/\.0+$/,"")]) nCoded++;
     if(!host||!ruleId){ nSkipped++; continue; }
     const status=normStatus(r[m.status]);
     if(status==="na"){ nNA++; continue; }
@@ -1106,7 +1108,7 @@ function merge(warnReason){
     notApplicable:nNA, reviewRequired:nReview, unclassified:nOther,
     passed:nPass, failed:nFail, evaluated, compliancePct,
     reportedHosts, hostsCompliant, hostsNonCompliant, hostsWarnOnly, hostCompliancePct, hostNonCompliancePct,
-    codedResults:!!S.statusCodes, slaPolicy:JSON.parse(JSON.stringify(st.slaPolicy)), undo:journal,
+    codedResults:!!S.statusCodes, codedRows:nCoded, resultColumn:m.status, slaPolicy:JSON.parse(JSON.stringify(st.slaPolicy)), undo:journal,
     inventorySource: st.inventory ? st.inventory.source : null };
   st.runs.push(run);
   // keep the last 10 undo journals only
@@ -1177,11 +1179,14 @@ function coverage(){
   const notScannedNow = invHosts.filter(h=>!seenNow.has(lc(h)));
   const neverScanned  = invHosts.filter(h=>!everSeen.has(lc(h)));
   const notInventoried = inv ? [...seenNow].filter(h=>!inv.hosts[h]) : [];
+  // Coverage is inventory hosts scanned over inventory hosts. Scanned hosts that are not in
+  // the inventory are reported on their own and never stand in for a missing inventory host.
+  const invScannedNow = invHosts.length - notScannedNow.length;
   return {
     inventoryCount: invHosts.length,
-    scannedNow: seenNow.size,
+    scannedNow: seenNow.size, invScannedNow,
     notScannedNow, neverScanned, notInventoried,
-    pct: invHosts.length ? Math.round(seenNow.size / invHosts.length * 100) : null
+    pct: invHosts.length ? Math.round(invScannedNow / invHosts.length * 100) : null
   };
 }
 
@@ -1209,6 +1214,10 @@ function renderFigures(){
   const figs=[
     { n:pctText(run.compliancePct), l:"Checks compliant, latest run", cls:complianceClass(run.compliancePct) },
     { n: run.evaluated==null ? "—" : run.passed, l:"Checks passed", cls:"" },
+    run.warningsIgnored
+      ? { n: run.warningsIgnored, l:"Warnings excluded", cls:"" }
+      : { n: run.evaluated==null ? "—" : (run.warnings||0), l:"Checks with warnings", cls: run.warnings ? "due" : "" },
+    { n: run.evaluated==null ? "—" : run.failed, l:"Checks failed", cls: run.failed ? "breach" : "" },
     { n: run.evaluated==null ? "—" : run.evaluated, l:"Checks evaluated", cls:"" },
     { n: run.hostCompliancePct==null ? "—" : pctText(run.hostCompliancePct), l:"Hosts compliant, latest run", cls:complianceClass(run.hostCompliancePct) },
     { n: run.hostNonCompliancePct==null ? "—" : pctText(run.hostNonCompliancePct), l:"Hosts non-compliant, latest run", cls: run.hostNonCompliancePct==null ? "" : run.hostNonCompliancePct>0 ? "breach" : "ok" },
@@ -1345,7 +1354,7 @@ function renderCoverage(body){
   }
   const rows=[
     ["Hosts in inventory", cov.inventoryCount, ""],
-    ["Scanned in the latest run", cov.scannedNow, cov.pct+"% of inventory"],
+    ["In inventory, scanned in the latest run", cov.invScannedNow, cov.pct+"% of inventory"],
     ["In inventory, missing from the latest run", cov.notScannedNow.length, cov.notScannedNow.length?"open findings on these hosts stay open":""],
     ["In inventory, never scanned in any run", cov.neverScanned.length, cov.neverScanned.length?"no compliance evidence exists for these":""],
     ["Scanned but not in the inventory", cov.notInventoried.length, cov.notInventoried.length?"unrecorded assets":""]
@@ -1693,11 +1702,29 @@ function exclCounts(r){
   return legacy ? [0, 0, r.unreadable||0, 0]
                 : [r.notApplicable||0, r.reviewRequired||0, r.unclassified||0, r.unreadable||0];
 }
+// Evaluated checks in a run by result: passed, warning, failed, which are finalresult 0, 1
+// and 2 on the MWC export. Percentages are of evaluated checks. Warnings excluded from a
+// run at the preparer's direction are shown on their own line and are in no percentage.
+function resultBreakdown(run){
+  if(run.evaluated==null) return null;
+  const ev=run.evaluated, pc=n=>ev ? Math.round(n/ev*1000)/10 : null;
+  const excluded=run.warningsIgnored||0;
+  const rows=[
+    { result:"Passed", standing:"compliant", code:"0", n:run.passed, pct:pc(run.passed) },
+    excluded
+      ? { result:"Warning", standing:"excluded from this run", code:"1", n:excluded, pct:null }
+      : { result:"Warning", standing:"non-compliant", code:"1", n:run.warnings||0, pct:pc(run.warnings||0) },
+    { result:"Failed", standing:"non-compliant", code:"2", n:run.failed, pct:pc(run.failed) }
+  ];
+  return { rows, evaluated:ev, coded: !!run.codedResults || run.codedRows>0,
+    column: run.resultColumn || "Result code",
+    compliant:run.passed, nonCompliant:ev-run.passed, nonCodes: excluded ? "2" : "1, 2" };
+}
 function runRows(){
-  const head=["Run","Ran At (UTC)","Scan Date","Run By","Source Files","Files","Inventory","Rows","Checks Evaluated","Checks Passed","Compliance %","Compliant Hosts","Non-compliant Hosts","Host Compliance %","Duplicate Rows","Hosts","New","Still Failing",
+  const head=["Run","Ran At (UTC)","Scan Date","Run By","Source Files","Files","Inventory","Rows","Checks Evaluated","Checks Passed","Checks Failed","Compliance %","Compliant Hosts","Non-compliant Hosts","Host Compliance %","Duplicate Rows","Hosts","New","Still Failing",
     "Remediated","Reopened","Warnings","Warnings Excluded","Warning Handling","Not Applicable","Review Required","Unclassified","Malformed Rows","Numeric Results","SLA Policy"];
   const rows=S.state.runs.map(r=>[r.id, { dt:r.ranAt }, { d:r.scanDate }, r.operator, r.source, (r.sourceFiles||[]).length||1, r.inventorySource||"", r.rows,
-    r.evaluated==null?"—":r.evaluated, r.passed==null?"—":r.passed, r.compliancePct==null?"—":{ v:r.compliancePct/100, s:ST.pct1 },
+    r.evaluated==null?"—":r.evaluated, r.passed==null?"—":r.passed, r.failed==null?"—":r.failed, r.compliancePct==null?"—":{ v:r.compliancePct/100, s:ST.pct1 },
     r.hostsCompliant==null?"—":r.hostsCompliant, r.hostsNonCompliant==null?"—":r.hostsNonCompliant, r.hostCompliancePct==null?"—":{ v:r.hostCompliancePct/100, s:ST.pct1 },
     r.duplicateRows||0, r.hosts,
     r.newFindings, r.stillFailing, r.remediated, r.reopened, r.warnings||0, r.warningsIgnored||0,
@@ -2050,6 +2077,21 @@ function dashboardSheet(){
     catRef:ref(0,sec1.r0+1,sec1.r0+3), pointColors:[C.red,C.amber,C.green],
     series:[{ name:"Open findings", nameRef:hdr(1,sec1), vals:[nBreach,nDue,nIn], ref:ref(1,sec1.r0+1,sec1.r0+3), color:C.teal }] });
 
+  const rb=resultBreakdown(run);
+  if(rb){
+    const lab=x=>x.result+(rb.coded?" ("+x.code+")":"");
+    const pcell=p=>p==null?"—":{ v:p/100, s:ST.pct1 };
+    const secR=section("Checks by result",["Result","Checks","% of evaluated"],
+      rb.rows.map(x=>[lab(x)+(x.pct==null?", excluded":""), x.n, pcell(x.pct)]).concat([
+        ["Total evaluated",rb.evaluated,pcell(rb.evaluated?100:null)],
+        ["Compliant",rb.compliant,pcell(run.compliancePct)],
+        ["Non-compliant",rb.nonCompliant,pcell(run.compliancePct==null?null:Math.round((100-run.compliancePct)*10)/10)]
+      ]));
+    chart(secR,{ title:"Checks by result", dir:"col", cats:rb.rows.map(lab),
+      catRef:ref(0,secR.r0,secR.r0+2), pointColors:[C.green,C.amber,C.red],
+      series:[{ name:"Checks", nameRef:hdr(1,secR), vals:rb.rows.map(x=>x.n), ref:ref(1,secR.r0,secR.r0+2), color:C.teal }] });
+  }
+
   if(run.reportedHosts!=null){
     const secH=section("Host compliance",["Measure","Hosts","Percentage"],[
       ["Reported hosts in this run",run.reportedHosts,""],
@@ -2084,15 +2126,15 @@ function dashboardSheet(){
     const sec4=section("Scan coverage",["Measure","Hosts"],[
       ["Hosts in inventory",cov.inventoryCount],
       ["Inventory scanned in this run",{ v:cov.pct/100, s:ST.pct }],
-      ["Scanned in this run",cov.scannedNow],
+      ["Inventory hosts scanned",cov.invScannedNow],
       ["Missing from this run, scanned before",missing],
       ["Never scanned",cov.neverScanned.length],
       ["Scanned but not inventoried",cov.notInventoried.length]
     ]);
     // chart categories are read from the cells above, so those labels stay short
-    chart(sec4,{ title:"Scan coverage, hosts", dir:"col", cats:["Scanned in this run","Missing from this run, scanned before","Never scanned","Scanned but not inventoried"],
+    chart(sec4,{ title:"Scan coverage, hosts", dir:"col", cats:["Inventory hosts scanned","Missing from this run, scanned before","Never scanned","Scanned but not inventoried"],
       catRef:ref(0,sec4.r0+2,sec4.r0+5), pointColors:[C.green,C.amber,C.red,C.grey],
-      series:[{ name:"Hosts", nameRef:hdr(1,sec4), vals:[cov.scannedNow,missing,cov.neverScanned.length,cov.notInventoried.length], ref:ref(1,sec4.r0+2,sec4.r0+5), color:C.teal }] });
+      series:[{ name:"Hosts", nameRef:hdr(1,sec4), vals:[cov.invScannedNow,missing,cov.neverScanned.length,cov.notInventoried.length], ref:ref(1,sec4.r0+2,sec4.r0+5), color:C.teal }] });
   }
 
   for(const [key,label] of mappedDims()){
@@ -2188,6 +2230,7 @@ function finalReport(){
   const hostNonTxt=run.hostNonCompliancePct==null ? "—" : pctText(run.hostNonCompliancePct);
   const hostNonCls=run.hostNonCompliancePct==null ? "" : run.hostNonCompliancePct>0 ? "r" : "g";
   const checkNonPct=run.compliancePct==null ? null : Math.round((100-run.compliancePct)*10)/10;
+  const rb=resultBreakdown(run);
   const excl=[];
   if(run.notApplicable!=null || run.unclassified!=null || run.reviewRequired!=null){
     if(run.notApplicable) excl.push(run.notApplicable+" not applicable");
@@ -2248,6 +2291,10 @@ function finalReport(){
   '<div class="figs">'+
     '<div class="f"><b class="'+compCls+'">'+esc(compTxt)+'</b><span>Checks compliant, latest run</span></div>'+
     '<div class="f"><b>'+(run.passed==null?"—":esc(run.passed))+'</b><span>Checks passed</span></div>'+
+    (run.warningsIgnored
+      ? '<div class="f"><b>'+esc(run.warningsIgnored)+'</b><span>Warnings excluded</span></div>'
+      : '<div class="f"><b class="'+(run.warnings?"o":"")+'">'+(run.evaluated==null?"—":esc(run.warnings||0))+'</b><span>Checks with warnings</span></div>')+
+    '<div class="f"><b class="'+(run.failed?"r":"")+'">'+(run.evaluated==null?"—":esc(run.failed))+'</b><span>Checks failed</span></div>'+
     '<div class="f"><b class="'+hostCompCls+'">'+esc(hostCompTxt)+'</b><span>Hosts compliant, latest run</span></div>'+
     '<div class="f"><b class="'+hostNonCls+'">'+esc(hostNonTxt)+'</b><span>Hosts non-compliant, latest run</span></div>'+
     '<div class="f"><b class="r">'+breach.length+'</b><span>Past SLA</span></div>'+
@@ -2260,6 +2307,14 @@ function finalReport(){
   '</div>'+
   (run.hostCompliancePct==null ? '' :
     '<h2>Compliance</h2>'+
+    (rb ? '<h3>Checks by result</h3>'+
+      t(["Result"].concat(rb.coded?[rb.column]:[]).concat(["Checks","% of evaluated"]),
+        rb.rows.map(x=>[x.result+" ("+x.standing+")"].concat(rb.coded?[x.code]:[]).concat([x.n, x.pct==null?"—":pctText(x.pct)]))
+        .concat([
+          ["Total evaluated"].concat(rb.coded?[""]:[]).concat([rb.evaluated, rb.evaluated?pctText(100):"—"]),
+          ["Compliant"].concat(rb.coded?["0"]:[]).concat([rb.compliant, pctText(run.compliancePct)]),
+          ["Non-compliant"].concat(rb.coded?[rb.nonCodes]:[]).concat([rb.nonCompliant, pctText(checkNonPct)])
+        ])) : '')+
     '<h3>Hosts reported in this run</h3>'+
     t(["Measure","Hosts","Percentage"],[
       ["Reported hosts in this run", run.reportedHosts, ""],
@@ -2267,17 +2322,11 @@ function finalReport(){
       ["Non-compliant", run.hostsNonCompliant, pctText(run.hostNonCompliancePct)],
       ["of which warnings only", run.hostsWarnOnly, ""],
       ["of which at least one failure", run.hostsNonCompliant-run.hostsWarnOnly, ""]
-    ])+
-    '<h3>Checks evaluated in this run</h3>'+
-    t(["Measure","Checks","Percentage"],[
-      ["Evaluated", run.evaluated, ""],
-      ["Compliant (passed)", run.passed, pctText(run.compliancePct)],
-      ["Non-compliant (warning or failure)", run.evaluated-run.passed, pctText(checkNonPct)]
     ]))+
   (hasInv?'<h2>Scan coverage</h2>'+
     t(["Measure","Hosts"],[
       ["Hosts in inventory",cov.inventoryCount],
-      ["Scanned in this run",cov.scannedNow],
+      ["In inventory, scanned in this run",cov.invScannedNow],
       ["In inventory, missing from this run",cov.notScannedNow.length],
       ["In inventory, never scanned",cov.neverScanned.length],
       ["Scanned but not inventoried",cov.notInventoried.length]
